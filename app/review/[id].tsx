@@ -93,8 +93,8 @@ export default function Review() {
                   const on = tags.includes(t);
                   return (
                     <Press key={t} scale={0.95} onPress={() => toggle(t)} label={t} selected={on}>
-                      <View style={{ height: 38, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1.5, borderColor: on ? c.primary : c.border, backgroundColor: on ? c.primaryL : c.surface, alignItems: 'center', justifyContent: 'center' }}>
-                        <Text style={[type(13, 700), { color: on ? c.primaryD : c.soft }]}>{t}</Text>
+                      <View style={{ height: 38, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1.5, borderColor: on ? c.primaryD : c.border, backgroundColor: on ? c.primaryD : c.surface, alignItems: 'center', justifyContent: 'center' }}>
+                        <Text style={[type(13, 700), { color: on ? '#fff' : c.soft }]}>{t}</Text>
                       </View>
                     </Press>
                   );

@@ -148,8 +148,8 @@ export default function Addresses() {
                 const on = label.trim().toLowerCase() === l.toLowerCase();
                 return (
                   <Press key={l} scale={0.96} onPress={() => setLabel(l)} label={`Label ${l}${on ? ', selected' : ''}`} selected={on} style={{ flex: 1 }}>
-                    <View style={{ height: 38, borderRadius: radius.sm, borderWidth: 1.5, borderColor: on ? c.primary : c.border, backgroundColor: on ? c.primaryL : c.surface, alignItems: 'center', justifyContent: 'center' }}>
-                      <Text style={[type(13, 800), { color: on ? c.primaryD : c.soft }]}>{l}</Text>
+                    <View style={{ height: 38, borderRadius: radius.sm, borderWidth: 1.5, borderColor: on ? c.primaryD : c.border, backgroundColor: on ? c.primaryD : c.surface, alignItems: 'center', justifyContent: 'center' }}>
+                      <Text style={[type(13, 800), { color: on ? '#fff' : c.soft }]}>{l}</Text>
                     </View>
                   </Press>
                 );

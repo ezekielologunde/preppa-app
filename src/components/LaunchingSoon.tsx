@@ -5,6 +5,7 @@ import { useC } from '../theme/ThemeContext';
 import { type, serif, radius } from '../theme/theme';
 import { Icon, Btn } from '../ui';
 import { joinWaitlist } from '../lib/waitlist';
+import { nearArea } from '../lib/area';
 
 /**
  * Shown on Home only when the catalog loaded successfully and there is genuinely no supply
@@ -36,7 +37,7 @@ export function LaunchingSoon({ area }: { area: string }) {
         <Icon name="chefhat" size={22} color={c.primary} />
       </View>
       <Text accessibilityRole="header" style={[serif(26, 600), { color: c.ink, marginTop: 16, letterSpacing: -0.4, lineHeight: 31 }]}>
-        Preppa is opening near {area}
+        Preppa is opening {nearArea(area)}
       </Text>
       <Text style={[type(15, 400), { color: c.soft, marginTop: 8, lineHeight: 22 }]}>
         We’re inviting our first home cooks now. Ordering opens to customers as soon as the first kitchens are approved in your area.

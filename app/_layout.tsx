@@ -16,6 +16,7 @@ import {
 } from '@expo-google-fonts/fraunces';
 import { StoreProvider, useStore } from '../src/store/store';
 import { ThemeProvider, useIsDark } from '../src/theme/ThemeContext';
+import { light, dark } from '../src/theme/theme';
 import { ToastHost } from '../src/ui';
 import { CartFlash } from '../src/components/CartFlash';
 import { SplashOverlay } from '../src/components/Splash';
@@ -81,7 +82,7 @@ function AppShell() {
   // ~tens of ms) so a dark-mode user never first-paints the light theme. It self-manages its
   // exit: it stays mounted and fades out gracefully once `ready` flips, rather than being
   // hard-unmounted mid-animation. No artificial minimum delay (a fixed 1400ms floor is gone).
-  const bg = isDark ? '#15120F' : '#FAFAF9';
+  const bg = isDark ? dark.bg : light.bg;
   return (
     <View style={{ flex: 1, backgroundColor: bg }}>
       <StatusBar style={isDark ? 'light' : 'dark'} />

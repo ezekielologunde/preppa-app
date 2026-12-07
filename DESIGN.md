@@ -2,18 +2,18 @@
 name: Preppa
 description: Real food from real local home cooks — warm, appetite-forward, and premium
 colors:
-  primary: "#FF5B2E"
+  primary: "#FF5A24"
   primary-fill: "#D4430D"
-  primary-tint: "#FFE4D4"
-  accent-text: "#C93F0C"
-  ink: "#221E1B"
+  primary-tint: "#FFE3D6"
+  accent-text: "#B8380E"
+  ink: "#1E1208"
   ink-soft: "#34302B"
   text-soft: "#6A645E"
   text-muted: "#67615A"
   surface: "#FFFFFF"
-  canvas: "#FFFAF6"
-  canvas-secondary: "#F8EFE7"
-  border: "#EFE2D6"
+  canvas: "#FFF6F0"
+  canvas-secondary: "#FBEEE4"
+  border: "#F3E4DA"
   border-strong: "#B08E7E"
   premium-plum: "#6B4A93"
   feature-dark: "#1E1A16"
@@ -106,7 +106,7 @@ components:
     padding: "0 17px"
     height: "54px"
   chip-selected:
-    backgroundColor: "{colors.primary}"
+    backgroundColor: "{colors.primary-fill}"
     textColor: "#FFFFFF"
     typography: "{typography.label}"
     rounded: "{rounded.pill}"
@@ -125,37 +125,37 @@ components:
 
 **Creative North Star: "The Neighborhood Table"**
 
-Preppa should feel like being invited to eat at someone's home, not like opening a delivery app. Every screen carries two jobs at once — make you want to eat, and make you trust the person cooking for you — and it does both through restraint, not decoration. The palette is warm and appetite-forward (a single deep-tomato accent, never a rainbow of gradients), the canvas is calm and near-white so photography and food carry the color, and the chrome — buttons, cards, type — behaves with Apple-grade quiet confidence: one accent used with intent, generous whitespace, no clutter.
+Preppa should feel like being invited to eat at someone's home, not like opening a delivery app. Every screen carries two jobs at once — make you want to eat, and make you trust the person cooking for you — and it does both through restraint, not decoration. The palette is warm and appetite-forward (a single website-orange accent, never a rainbow of gradients), the canvas is a calm warm cream so photography and food carry the color, and the chrome — buttons, cards, type — behaves with Apple-grade quiet confidence: one accent used with intent, generous whitespace, no clutter.
 
 This system explicitly rejects the generic gig-delivery look (rainbow gradients, cluttered promo banners, coupon-code visual noise), corporate-SaaS coldness (this is a food app — even the cook-facing hub screens should feel inviting, not like enterprise software), and the cheap-marketplace feel of an unmoderated listing board. Real money and home-cooked food move through this app on both sides of the marketplace; the design has to earn the trust that requires.
 
 **Key Characteristics:**
-- One confident accent (deep tomato-orange), never a rainbow — appetite and identity live in this one color
-- Near-white warm canvas, true white surfaces — calm background, color reserved for what matters
+- One confident accent (the preppa.live website orange), never a rainbow — appetite and identity live in this one color
+- Warm cream canvas (the website's), true white surfaces — calm background, color reserved for what matters
 - Flat, functional elevation — soft card shadows that lift content off the page, never glassmorphism or heavy depth
 - Rounded-rect controls (12–16px), pills reserved for filters/tags/status — not primary buttons or navigation
 - One editorial serif (Fraunces) for a small number of hero display moments only; everything else is one confident sans (Hanken Grotesk)
 
 ## 2. Colors
 
-The palette is Restrained-to-Committed: tinted warm neutrals carry almost every surface, and one deep-tomato accent does all of the "make you want to eat" work — used for primary actions, prices, and selection states, never as decoration.
+The palette is Restrained-to-Committed: tinted warm neutrals carry almost every surface, and one orange accent does all of the "make you want to eat" work — used for primary actions, prices, and selection states, never as decoration.
 
 ### Primary
-- **Tomato Mark** (`#FF5B2E`, `colors.primary`): the bright, saturated version of the accent — icon fills, logo mark, tints. **Never used as a fill under white button text** (fails AA at that weight); that job belongs to Primary Fill.
-- **Primary Fill** (`#D4430D`, `colors.primary-fill`): the deeper, AA-safe version of the same hue — every solid button, every white-text-on-color surface. White text on this fill clears 4.56:1.
-- **Primary Tint** (`#FFE4D4`, `colors.primary-tint`): the palest wash of the accent — selected-state backgrounds, badge fills, icon chips (paired with Primary Fill or ink as the icon/text color, never white).
-- **Accent Text** (`#C93F0C`, `colors.accent-text`): a third, distinct calibration of the same hue for body-sized accent text (prices, links, labels) sitting directly on the canvas — deeper than the Mark because canvas contrast is tighter than white-canvas contrast (4.82:1 on the canvas color).
+- **Website Orange** (`#FF5A24`, `colors.primary`): the bright, saturated version of the accent, identical to preppa.live — icon fills, logo mark, tints. **Never used as a fill under white button text** (fails AA at that weight); that job belongs to Primary Fill.
+- **Primary Fill** (`#D4430D`, `colors.primary-fill`): the deeper, AA-safe version of the same hue — every solid button, every selected chip, every white-text-on-color surface. White text on this fill clears 4.56:1.
+- **Primary Tint** (`#FFE3D6`, `colors.primary-tint`): the palest wash of the accent — selectable-card backgrounds, badge fills, icon tiles (paired with Accent Text or ink as the text color, never white). Not a selected-chip fill: chips select to Primary Fill.
+- **Accent Text** (`#B8380E`, `colors.accent-text`, the website's "ember"): the calibration of the same hue for any orange text (prices, links, labels) — 5.45:1 on Canvas, 5.82:1 on Surface, 4.77:1 on Primary Tint. Orange text is never the bright Website Orange (3.1:1 on white).
 
 ### Secondary
 - **Premium Plum** (`#6B4A93`, `colors.premium-plum`): reserved exclusively for PrepPlus (the paid membership) and other explicitly "premium tier" moments. Never used as a general accent — its rarity is what signals "this is the paid thing."
 
 ### Neutral
-- **Ink** (`#221E1B`, `colors.ink`) / **Ink Soft** (`#34302B`, `colors.ink-soft`): primary and secondary text on any light surface. Near-black, warm-tinted — Apple's own label black (`#1D1D1F`) sits almost on top of this.
+- **Ink** (`#1E1208`, `colors.ink`, the website's ink) / **Ink Soft** (`#34302B`, `colors.ink-soft`): primary and secondary text on any light surface. Near-black, warm brown-tinted.
 - **Text Soft** (`#6A645E`, `colors.text-soft`) / **Text Muted** (`#67615A`, `colors.text-muted`): tertiary text, captions, placeholders — both independently verified ≥4.5:1 against the canvas, never a washed-out "for elegance" gray.
-- **Canvas** (`#FFFAF6`, `colors.canvas`): the app background — a whisper of warmth, not a beige wash. **The Whisper Not Wash Rule.** Warmth is carried by imagery, ink, and the accent — the canvas itself should read as "near-white," never "cream."
-- **Canvas Secondary** (`#F8EFE7`, `colors.canvas-secondary`): search bars, filter rails, secondary panels — one step warmer than Canvas for layering without a hard border.
+- **Canvas** (`#FFF6F0`, `colors.canvas`): the app background — the same cream as preppa.live, so the app and the website read as one brand. Root view, stack, splash, `theme-color` and the web manifest all use this value.
+- **Canvas Secondary** (`#FBEEE4`, `colors.canvas-secondary`): search bars, filter rails, secondary panels — one step warmer than Canvas for layering without a hard border.
 - **Surface** (`#FFFFFF`, `colors.surface`): true white — cards, sheets, anything that needs to read as "lifted" above the canvas.
-- **Border** (`#EFE2D6`, `colors.border`) / **Border Strong** (`#B08E7E`, `colors.border-strong`): hairline dividers and card edges; Border Strong is reserved for functional boundaries (input outlines) that need ≥3:1 on their own.
+- **Border** (`#F3E4DA`, `colors.border`) / **Border Strong** (`#B08E7E`, `colors.border-strong`): hairline dividers and card edges; Border Strong is reserved for functional boundaries (input outlines) that need ≥3:1 on their own.
 - **Feature Dark** (`#1E1A16`, `colors.feature-dark`): a stable near-black surface used for premium/dark cards (e.g. balance strips) — dark in both light and dark mode, an intentional fixed exception to the theme.
 
 ### Semantic
@@ -201,7 +201,7 @@ White surface, 1px Border hairline, 16px radius, Card-level shadow. No nested ca
 White or Canvas Secondary fill, 16px radius, Text Muted placeholder (verified ≥4.5:1 — placeholder text gets the same contrast floor as real text, not a lighter default).
 
 ### Chips / Pills
-999px radius, used for filters, cuisine tags, and status labels — never for primary navigation or buttons. Selected state fills with the bright Tomato Mark and white text; unselected sits on Canvas Secondary with Text Soft.
+999px radius, used for filters, cuisine tags, and status labels — never for primary navigation or buttons. Selected state fills with Primary Fill and white text, everywhere (one selected-chip style); unselected sits on Canvas Secondary (or Surface) with Text Soft. Never select a chip with the bright Website Orange under white text, or with Primary Tint.
 
 ## 6. Do's and Don'ts
 

@@ -137,7 +137,7 @@ export default function AdminPayouts() {
           const on = f.value === filter;
           return (
             <Press key={f.label} scale={0.96} onPress={() => setFilter(f.value)} label={`${f.label} payout filter${on ? ', selected' : ''}`} selected={on}>
-              <View style={{ paddingHorizontal: 13, minHeight: 44, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? c.primary : c.bg2, borderWidth: 1, borderColor: on ? c.primary : c.border }}>
+              <View style={{ paddingHorizontal: 13, minHeight: 44, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? c.primaryD : c.bg2, borderWidth: 1, borderColor: on ? c.primaryD : c.border }}>
                 <Text style={[type(12.5, 800), { color: on ? '#fff' : c.ink }]}>{f.label}</Text>
               </View>
             </Press>

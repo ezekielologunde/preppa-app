@@ -77,7 +77,7 @@ export default function PlansScreen() {
               <Press key={p.id} scale={0.99} onPress={() => router.push(`/hub/create-plan?planId=${p.id}`)} label={`${p.name}, ${totalMeals} meals per week, ${weekly(p.priceCents)} per week, ${p.status}, edit plan`} style={{ marginHorizontal: 20, marginBottom: 14 }}>
                 <View style={{ backgroundColor: c.surface, borderWidth: 1, borderColor: c.border2, borderRadius: 20, padding: 16, ...shadow.card }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 13 }}>
-                    <GradBox grad={['#A855F7', c.purple]} style={{ width: 48, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center' }}>
+                    <GradBox grad={[c.primary, c.primaryD]} style={{ width: 48, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center' }}>
                       <Icon name="repeat" size={20} color="#fff" />
                     </GradBox>
                     <View style={{ flex: 1, minWidth: 0 }}>

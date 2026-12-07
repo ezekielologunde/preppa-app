@@ -3,7 +3,7 @@ import { View, Text, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { VideoView, useVideoPlayer } from 'expo-video';
-import { type, radius } from '../../../src/theme/theme';
+import { type, radius, light } from '../../../src/theme/theme';
 import { Icon, Press } from '../../../src/ui';
 import { fetchKitchenLivestream, hlsUrl, type LiveStreamRow } from '../../../src/lib/livestream';
 import { FLAGS } from '../../../src/config/flags';
@@ -68,7 +68,7 @@ export default function KitchenLive() {
           </View>
         </Press>
         {stream?.status === 'live' ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 28, paddingHorizontal: 11, borderRadius: radius.pill, backgroundColor: '#E11D48' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 28, paddingHorizontal: 11, borderRadius: radius.pill, backgroundColor: light.redD }}>
             <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#fff' }} />
             <Text style={[type(11, 900), { color: '#fff' }]}>LIVE</Text>
           </View>

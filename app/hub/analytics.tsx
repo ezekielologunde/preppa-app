@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, ScrollView, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useC } from '../../src/theme/ThemeContext';
-import { type, radius } from '../../src/theme/theme';
+import { type, radius, WARM_GRAD } from '../../src/theme/theme';
 import { Btn, Icon, GradBox } from '../../src/ui';
 import { Screen, TopBar } from '../../src/ui/layout';
 import { money } from '../../src/data/data';
@@ -11,6 +11,7 @@ import { fetchCookAnalyticsSummary, CookAnalyticsSummary } from '../../src/lib/o
 import { StatTile, well, Tone } from '../(tabs)/my-hub';
 
 function Bars({ data }: { data: number[] }) {
+  const c = useC();
   const max = Math.max(1, ...data); // guard: empty/all-zero data must not yield NaN/Infinity heights
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, height: 120, marginTop: 18 }}>
@@ -18,7 +19,7 @@ function Bars({ data }: { data: number[] }) {
         const pct = Math.min(100, Math.max(6, (v / max) * 100));
         const last = i === data.length - 1;
         return (
-          <GradBox key={i} grad={last ? ['#E24A38', '#C0560F'] : ['#FFB37A', '#E24A38']} style={{ flex: 1, height: `${pct}%`, borderTopLeftRadius: 7, borderTopRightRadius: 7, borderBottomLeftRadius: 3, borderBottomRightRadius: 3 }} />
+          <GradBox key={i} grad={last ? [c.primary, c.primaryD] : WARM_GRAD} style={{ flex: 1, height: `${pct}%`, borderTopLeftRadius: 7, borderTopRightRadius: 7, borderBottomLeftRadius: 3, borderBottomRightRadius: 3 }} />
         );
       })}
     </View>
@@ -160,7 +161,7 @@ export default function AnalyticsScreen() {
                   <Text style={[type(12.5, 700), { color: c.soft, marginLeft: 12 }]}>{t.sold} sold</Text>
                 </View>
                 <View style={{ height: 8, borderRadius: 999, backgroundColor: c.bg2, marginTop: 8, overflow: 'hidden' }}>
-                  <GradBox grad={['#FF8A4C', '#E24A38']} style={{ height: '100%', width: `${Math.min(100, Math.max(0, t.pct))}%`, borderRadius: 999 }} />
+                  <GradBox grad={WARM_GRAD} style={{ height: '100%', width: `${Math.min(100, Math.max(0, t.pct))}%`, borderRadius: 999 }} />
                 </View>
               </View>
             ))}

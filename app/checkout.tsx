@@ -334,8 +334,8 @@ export default function Checkout() {
               const on = tip === v;
               return (
                 <Press key={v} scale={0.95} onPress={() => setTip(v)} style={{ flex: 1 }} label={`${v === 0 ? 'No tip' : `${money(v)} tip`}${on ? ', selected' : ''}`} selected={on}>
-                  <View style={{ height: 44, borderRadius: radius.sm, borderWidth: 1.5, borderColor: on ? c.primary : c.border, backgroundColor: on ? c.primaryL : c.surface, alignItems: 'center', justifyContent: 'center' }}>
-                    <Text style={[type(14, 800), { color: on ? c.primaryD : c.soft }]}>{v === 0 ? 'None' : money(v)}</Text>
+                  <View style={{ height: 44, borderRadius: radius.sm, borderWidth: 1.5, borderColor: on ? c.primaryD : c.border, backgroundColor: on ? c.primaryD : c.surface, alignItems: 'center', justifyContent: 'center' }}>
+                    <Text style={[type(14, 800), { color: on ? '#fff' : c.soft }]}>{v === 0 ? 'None' : money(v)}</Text>
                   </View>
                 </Press>
               );

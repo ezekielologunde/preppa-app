@@ -48,7 +48,7 @@ function BottomNav({ state, navigation }: any) {
         return (
           <Pressable key={route.key} onPress={onPress} accessibilityRole="tab" accessibilityLabel={meta.lbl} accessibilityState={{ selected: focused }} style={{ flex: 1, alignItems: 'center', gap: 4, paddingTop: 2 }}>
             <Icon name={meta.ico} size={23} color={focused ? c.primary : c.muted} />
-            <Text style={[type(10, 800), { color: focused ? c.primary : c.muted }]}>{meta.lbl}</Text>
+            <Text style={[type(10, 800), { color: focused ? c.accentText : c.muted }]}>{meta.lbl}</Text>
           </Pressable>
         );
       })}

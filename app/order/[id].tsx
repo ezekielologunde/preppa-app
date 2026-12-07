@@ -223,7 +223,7 @@ function ReportIssue({ orderId }: { orderId: string }) {
           const on = cat === k.value;
           return (
             <Press key={k.value} scale={0.96} onPress={() => setCat(k.value)} label={`${k.label}${on ? ', selected' : ''}`} selected={on}>
-              <View style={{ paddingHorizontal: 12, height: 32, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? c.primary : c.bg2, borderWidth: 1, borderColor: on ? c.primary : c.border }}>
+              <View style={{ paddingHorizontal: 12, height: 32, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? c.primaryD : c.bg2, borderWidth: 1, borderColor: on ? c.primaryD : c.border }}>
                 <Text style={[type(12.5, 800), { color: on ? '#fff' : c.ink }]}>{k.label}</Text>
               </View>
             </Press>

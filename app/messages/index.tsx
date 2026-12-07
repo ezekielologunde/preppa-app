@@ -75,7 +75,7 @@ function MessagesListScreen() {
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                     <Text numberOfLines={1} style={[type(15, t.unread ? 900 : 800), { color: c.ink, flex: 1 }]}>{t.name}</Text>
-                    <Text style={[type(11, 700), { color: t.unread ? c.primary : c.muted }]}>{relTime(t.lastAt)}</Text>
+                    <Text style={[type(11, 700), { color: t.unread ? c.accentText : c.muted }]}>{relTime(t.lastAt)}</Text>
                   </View>
                   <Text numberOfLines={1} style={[type(13, t.unread ? 700 : 500), { color: t.unread ? c.ink2 : c.soft, marginTop: 3 }]}>{previewText(t)}</Text>
                 </View>

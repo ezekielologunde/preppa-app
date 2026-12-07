@@ -51,7 +51,7 @@ export default function Rewards() {
               <Text style={[type(11, 800), { color: 'rgba(255,255,255,.6)', textTransform: 'uppercase', letterSpacing: 0.4 }]}>Preppa Rewards</Text>
               <Text style={[type(30, 900), { color: '#fff', letterSpacing: -0.8, marginTop: 2 }]}>340 pts</Text>
             </View>
-            <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: 'rgba(242,107,29,.2)', alignItems: 'center', justifyContent: 'center' }}><Icon name="trophy" size={20} color={c.primary} /></View>
+            <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: 'rgba(255,90,36,.2)', alignItems: 'center', justifyContent: 'center' }}><Icon name="trophy" size={20} color={c.primary} /></View>
           </View>
           <View style={{ height: 8, borderRadius: radius.pill, backgroundColor: 'rgba(255,255,255,.14)', marginTop: 14, overflow: 'hidden' }}>
             <LinearGradient colors={WARM_GRAD as any} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ width: '68%', height: '100%', borderRadius: radius.pill }} />

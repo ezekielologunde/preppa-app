@@ -264,7 +264,7 @@ function RefreshAlert({ message, onRetry }: { message: string; onRetry: () => Pr
       <Text style={[type(13.5, 800), { color: c.ink }]}>Membership details may be out of date</Text>
       <Text style={[type(12.5, 500), { color: c.soft, lineHeight: 18, marginTop: 3 }]}>{message}</Text>
       <Press scale={0.98} onPress={() => void onRetry()} label="Retry membership refresh" style={{ alignSelf: 'flex-start', marginTop: 9, paddingVertical: 5 }}>
-        <Text style={[type(13, 900), { color: c.primary }]}>Try again</Text>
+        <Text style={[type(13, 900), { color: c.accentText }]}>Try again</Text>
       </Press>
     </View>
   );
@@ -282,7 +282,7 @@ function IntervalPill({ on, onPress, title, price, unit, badge }: { on: boolean;
         {badge ? <View style={{ backgroundColor: c.greenL, borderRadius: 99, paddingHorizontal: 8, paddingVertical: 2 }}><Text style={[type(10, 900), { color: c.green }]}>{badge}</Text></View> : null}
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 3, marginTop: 8 }}>
-        <Text style={[type(22, 900), { color: on ? c.primary : c.ink, letterSpacing: -0.5 }]}>{price}</Text>
+        <Text style={[type(22, 900), { color: on ? c.accentText : c.ink, letterSpacing: -0.5 }]}>{price}</Text>
         <Text style={[type(12, 700), { color: c.soft }]}>{unit}</Text>
       </View>
     </Press>

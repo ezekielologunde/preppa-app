@@ -302,7 +302,7 @@ export default function Apply() {
                   const on = cuisine === x;
                   return (
                     <Press key={x} scale={0.95} onPress={() => setCuisine(x)}>
-                      <View style={{ height: 38, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: on ? c.primary : c.bg2, borderWidth: 1, borderColor: on ? c.primary : c.border, alignItems: 'center', justifyContent: 'center' }}>
+                      <View style={{ height: 38, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: on ? c.primaryD : c.bg2, borderWidth: 1, borderColor: on ? c.primaryD : c.border, alignItems: 'center', justifyContent: 'center' }}>
                         <Text style={[type(13.5, 700), { color: on ? '#fff' : c.soft }]}>{x}</Text>
                       </View>
                     </Press>
@@ -343,7 +343,7 @@ export default function Apply() {
                   const on = serviceArea === x;
                   return (
                     <Press key={x} scale={0.95} onPress={() => setServiceArea(x)}>
-                      <View style={{ height: 38, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: on ? c.primary : c.bg2, borderWidth: 1, borderColor: on ? c.primary : c.border, alignItems: 'center', justifyContent: 'center' }}>
+                      <View style={{ height: 38, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: on ? c.primaryD : c.bg2, borderWidth: 1, borderColor: on ? c.primaryD : c.border, alignItems: 'center', justifyContent: 'center' }}>
                         <Text style={[type(13.5, 700), { color: on ? '#fff' : c.soft }]}>{x}</Text>
                       </View>
                     </Press>

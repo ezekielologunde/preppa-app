@@ -23,7 +23,7 @@
       "package": "live.preppa.app",
       "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#F26B1D",
+        "backgroundColor": "#FF5A24",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
