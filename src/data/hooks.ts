@@ -176,6 +176,9 @@ export function useAdminDashboardMetrics(days = 7, nonce = 0): AsyncState<admin.
 export function useAdminSignupSummary(days = 14, nonce = 0): AsyncState<admin.AdminSignupDay[]> {
   return useAsync(() => admin.signupSummary(days), [days, nonce]);
 }
+export function useAdminRecentSignups(limit = 8, nonce = 0): AsyncState<admin.AdminRecentSignup[]> {
+  return useAsync(() => admin.recentSignups(limit), [limit, nonce]);
+}
 export function useAdminApplications(nonce = 0): AsyncState<admin.AdminApplication[]> {
   return useAsync(() => admin.listApplications(), [nonce]);
 }

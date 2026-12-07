@@ -864,27 +864,72 @@ end $$;
 -- Admin sign-up summary (20261206190000): admin-only, counts only, bounded, zero-filled.
 do $$
 declare
-  v_src text;
+  v_admin uuid := gen_random_uuid();
+  v_user1 uuid := gen_random_uuid();
+  v_user2 uuid := gen_random_uuid();
+  v_today date := (pg_catalog.now() at time zone 'America/Chicago')::date;
+  v_n int;
+  v_first date;
+  v_today_accounts bigint;
 begin
-  if has_function_privilege('anon', 'public.admin_signup_summary(int)', 'execute') then
-    raise exception 'REGRESSION: anon can call admin_signup_summary() directly';
+  if has_function_privilege('anon', 'public.admin_signup_summary(int)', 'execute')
+     or has_function_privilege('anon', 'public.admin_recent_signups(int)', 'execute') then
+    raise exception 'REGRESSION: anon can call the admin sign-up functions directly';
   end if;
-  if not has_function_privilege('authenticated', 'public.admin_signup_summary(int)', 'execute') then
-    raise exception 'REGRESSION: authenticated lost admin_signup_summary() -- it self-gates via is_admin(), the dashboard card is broken';
+  if not has_function_privilege('authenticated', 'public.admin_signup_summary(int)', 'execute')
+     or not has_function_privilege('authenticated', 'public.admin_recent_signups(int)', 'execute') then
+    raise exception 'REGRESSION: authenticated lost the admin sign-up functions -- they self-gate via is_admin(), the dashboard card is broken';
   end if;
-  if (select count(*) from public.admin_signup_summary(14)) <> 0 then
-    raise exception 'REGRESSION: admin_signup_summary() returned rows for a non-admin caller in this test session';
+  -- counts and names only: the declared result types are the guarantee, not a text search
+  if pg_get_function_result('public.admin_signup_summary(int)'::regprocedure)
+     <> 'TABLE(day date, new_accounts bigint, new_waitlist bigint, new_cook_applications bigint)' then
+    raise exception 'REGRESSION: admin_signup_summary() result shape changed';
   end if;
-  select pg_get_functiondef('public.admin_signup_summary(int)'::regprocedure) into v_src;
-  if position('public.is_admin()' in v_src) = 0 then
-    raise exception 'REGRESSION: admin_signup_summary() lost its is_admin() gate';
+  if pg_get_function_result('public.admin_recent_signups(int)'::regprocedure)
+     <> 'TABLE(user_id uuid, display_name text, role text, created_at timestamp with time zone)' then
+    raise exception 'REGRESSION: admin_recent_signups() result shape changed (it must never return email)';
   end if;
-  if position('least(coalesce(p_days, 14), 90)' in v_src) = 0 then
-    raise exception 'REGRESSION: admin_signup_summary() lost its 90-day cap';
+
+  -- no session: not an admin, zero rows from both
+  if (select count(*) from public.admin_signup_summary(14)) <> 0 or (select count(*) from public.admin_recent_signups(8)) <> 0 then
+    raise exception 'REGRESSION: the admin sign-up functions returned rows for a non-admin caller';
   end if;
-  if v_src ~* 'email' then
-    raise exception 'REGRESSION: admin_signup_summary() must return counts only, never email addresses';
+
+  insert into auth.users (id, email, aud, role, raw_user_meta_data) values
+    (v_admin, 'signup-admin@example.invalid', 'authenticated', 'authenticated', '{"display_name": "signup admin"}'::jsonb),
+    (v_user1, 'signup-user1@example.invalid', 'authenticated', 'authenticated', '{"display_name": "signup user one"}'::jsonb),
+    (v_user2, 'signup-user2@example.invalid', 'authenticated', 'authenticated', '{"display_name": "signup user two"}'::jsonb);
+  insert into public.profiles (id, display_name) values (v_admin, 'signup admin') on conflict (id) do nothing;
+  insert into public.profiles (id, display_name) values (v_user1, 'signup user one') on conflict (id) do nothing;
+  insert into public.profiles (id, display_name) values (v_user2, 'signup user two') on conflict (id) do nothing;
+  perform pg_catalog.set_config('app.privileged', 'on', true);
+  update public.profiles set role = 'admin' where id = v_admin;
+
+  -- a non-admin session still gets nothing
+  perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_user1, 'role', 'authenticated')::text, true);
+  if (select count(*) from public.admin_signup_summary(14)) <> 0 or (select count(*) from public.admin_recent_signups(8)) <> 0 then
+    raise exception 'REGRESSION: a signed-in non-admin can read the sign-up summary';
   end if;
+
+  -- an admin session: bounded, zero-filled, newest first, includes today
+  perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.admin_signup_summary(1000);
+  if v_n <> 90 then raise exception 'REGRESSION: admin_signup_summary(1000) returned % rows, expected the 90-day cap', v_n; end if;
+  select count(*) into v_n from public.admin_signup_summary(0);
+  if v_n <> 1 then raise exception 'REGRESSION: admin_signup_summary(0) returned % rows, expected 1', v_n; end if;
+  select count(*) into v_n from public.admin_signup_summary(-5);
+  if v_n <> 1 then raise exception 'REGRESSION: admin_signup_summary(-5) returned % rows, expected 1', v_n; end if;
+  select count(*) into v_n from public.admin_signup_summary(null);
+  if v_n <> 14 then raise exception 'REGRESSION: admin_signup_summary(null) returned % rows, expected 14', v_n; end if;
+  select s.day, s.new_accounts into v_first, v_today_accounts from public.admin_signup_summary(14) s order by s.day desc limit 1;
+  if v_first <> v_today then raise exception 'REGRESSION: the first summary day is %, expected today (Central) %', v_first, v_today; end if;
+  if v_today_accounts < 3 then raise exception 'REGRESSION: today shows % new accounts, expected at least the 3 created here', v_today_accounts; end if;
+  select count(*) into v_n from public.admin_recent_signups(1000);
+  if v_n > 50 then raise exception 'REGRESSION: admin_recent_signups(1000) returned % rows, expected at most 50', v_n; end if;
+  select count(*) into v_n from public.admin_recent_signups(2);
+  if v_n <> 2 then raise exception 'REGRESSION: admin_recent_signups(2) returned % rows, expected 2', v_n; end if;
+
+  perform pg_catalog.set_config('request.jwt.claims', '', true);
 end $$;
 
 rollback;
