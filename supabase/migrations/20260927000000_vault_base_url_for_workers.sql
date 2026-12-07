@@ -67,14 +67,20 @@ begin
   insert into notifications (user_id, kind, title, body) values (p_user, p_kind, p_title, p_body);
 
   if exists (select 1 from public.push_tokens where user_id = p_user) then
-    perform net.http_post(
-      url := public.project_function_url('send-push'),
-      headers := jsonb_build_object(
-        'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'stripe_sync_worker_secret'),
-        'Content-Type', 'application/json'
-      ),
-      body := jsonb_build_object('userId', p_user, 'title', p_title, 'body', p_body, 'kind', p_kind)
-    );
+    -- Own block: a push failure (for example a missing base URL secret) must not roll back the
+    -- in-app notification row inserted above.
+    begin
+      perform net.http_post(
+        url := public.project_function_url('send-push'),
+        headers := jsonb_build_object(
+          'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'stripe_sync_worker_secret'),
+          'Content-Type', 'application/json'
+        ),
+        body := jsonb_build_object('userId', p_user, 'title', p_title, 'body', p_body, 'kind', p_kind)
+      );
+    exception when others then
+      null; -- push is best effort
+    end;
   end if;
 exception when others then
   null; -- never let a notification failure break the caller
@@ -202,6 +208,11 @@ begin
     -- Apply-time check: RAISES (rolling back this whole migration) unless project_base_url is set
     -- and valid. Replaces the old silent skip for a missing host.
     perform public.project_function_url('send-push');
+
+    -- Workers skip silently without this secret (each job body has a where exists clause).
+    if not exists (select 1 from vault.decrypted_secrets where name = 'stripe_sync_worker_secret' and coalesce(decrypted_secret, '') <> '') then
+      raise exception 'Vault secret stripe_sync_worker_secret is missing or empty: the workers would run but do nothing';
+    end if;
 
     perform cron.schedule(
       'stripe-sync-worker',
