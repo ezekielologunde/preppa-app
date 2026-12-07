@@ -147,14 +147,27 @@ test('each hardcoded job is re-scheduled under its own name, schedule and comman
   }
 });
 
-test('notify() is redefined from its latest body with only the URL expression changed', () => {
+// notify() in this migration wraps its push call in its own begin/exception block so a push failure
+// cannot roll back the in-app notification row (the outer handler would undo the insert). That is the
+// one deliberate change besides the URL expression: unwrap it, dedent the call, and compare the rest.
+function unwrapBestEffortPush(body: string): { body: string; wrapped: boolean } {
+  const re = /^( *)-- Own block:[^\n]*\n *-- in-app notification row[^\n]*\n *begin\n([\s\S]*?)\n *exception when others then\n *null; -- push is best effort\n *end;\n/m;
+  const m = body.match(re);
+  if (!m) return { body, wrapped: false };
+  const inner = m[2].split('\n').map((l) => (l.startsWith('  ') ? l.slice(2) : l)).join('\n');
+  return { body: body.replace(re, inner + '\n'), wrapped: true };
+}
+
+test('notify() is redefined from its latest body with only the URL expression and the best-effort push block changed', () => {
   const sql = newSql();
   const mine = new Map(fns(sql, NEW_MIGRATION).map((f) => [f.name, f]));
   for (const old of hardcodedFns) {
     const now = mine.get(old.name);
     assert.ok(now, `${old.name} (from ${old.file}) is not redefined`);
     assert.equal(now.header, old.header, `${old.name}: signature or attributes changed`);
-    assert.equal(now.body, repoint(old.body), `${old.name}: body differs from ${old.file} beyond the URL`);
+    const { body, wrapped } = unwrapBestEffortPush(now.body);
+    if (old.name === 'notify') assert.ok(wrapped, 'notify(): the push call must sit in its own best-effort block');
+    assert.equal(body, repoint(old.body), `${old.name}: body differs from ${old.file} beyond the URL`);
   }
   assert.ok(mine.get('notify')?.body.includes(`url := ${HELPER}('send-push')`));
 });
