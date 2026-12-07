@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { Meal, PlanGoal, money, cookOf, thumb, mealPhotos } from '../data/data';
 import { useKitchenReviews, type KitchenCard } from '../data/hooks';
 import { useC } from '../theme/ThemeContext';
-import { type, radius, shadow, tnum } from '../theme/theme';
+import { type, radius, shadow, tnum, light } from '../theme/theme';
 import { useActions, useFav } from '../store/store';
 import { Press, GradBox, Icon, Stars, GradAvatar, gradColors } from '../ui';
 import { useReducedMotion } from '../ui/useReducedMotion';
@@ -14,7 +14,7 @@ import { useReducedMotion } from '../ui/useReducedMotion';
  * flips light in dark mode → invisible white-on-white). */
 const ONWHITE_INK = '#1E1A16';
 const ONWHITE_SOFT = '#4A4540';
-const ONWHITE_ACCENT = '#B93A22';
+const ONWHITE_ACCENT = light.accentText;
 
 /**
  * Whole-card press-scale for the "navigation layer" pattern. The card wraps its

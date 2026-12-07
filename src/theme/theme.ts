@@ -18,6 +18,12 @@
  * bright mark/icon colour, not a white-text fill) can run brighter than `primaryD`
  * (the button-fill colour) precisely because it isn't carrying white text — this is why
  * they're separate tokens, not one hue at two lightnesses.
+ *
+ * Website palette (2026-12-07, owner decision): back to the preppa.live orange and cream —
+ * primary #FF5A24, cream bg #FFF6F0, ink #1E1208, with the other backgrounds/tints restored
+ * from the July landing match (c636378). The AA-darkened text and fill tokens stay (primaryD
+ * #D4430D, muted); accentText moved to the website's ember #B8380E so it also clears AA on
+ * the primaryL tint. tests/themeContrast.test.ts pins every text/fill pair at ≥4.5:1.
  */
 import { TextStyle } from 'react-native';
 
@@ -48,9 +54,10 @@ export const ONBOARD_GRAD = ['#FF7A45', '#FB5C24', '#D23E0A'] as const;
 /** Experiences hub wash (classes/dinners cards) — vivid rose/crimson, deliberately distinct
  *  from the brand-orange family; not a per-cook GRAD key since it names a concept, not a cook. */
 export const EXPERIENCE_GRAD = ['#FB7185', '#E11D48'] as const;
-/** PrepPlus membership wash (promo card + paywall/member heroes) — plum→orange, distinct
- *  from both the cook-keyed GRAD and the food-forward EXPERIENCE_GRAD. */
-export const PREPPLUS_GRAD = ['#6B4A93', '#E24A38'] as const;
+/** PrepPlus membership wash (promo card + paywall/member heroes) — plum→deep orange (ends on
+ *  the AA button fill, so white text holds on both stops), distinct from both the cook-keyed
+ *  GRAD and the food-forward EXPERIENCE_GRAD. */
+export const PREPPLUS_GRAD = ['#6B4A93', '#D4430D'] as const;
 /** Cook Pro membership wash — green, distinct from the customer-facing PrepPlus identity. */
 export const COOKPRO_GRAD = ['#1D6B4A', '#2E9E6B'] as const;
 
@@ -80,13 +87,14 @@ export interface Palette {
   unread: string;
 }
 
-/** Light — crisp near-white canvas, one deep-tomato accent, warmth carried by ink + insets + imagery. */
+/** Light — the preppa.live website palette: bright orange on cream, warm near-black ink.
+ *  Contrast pairs are pinned by tests/themeContrast.test.ts. */
 export const light: Palette = {
-  primary: '#FF5B2E', primaryD: '#D4430D', primaryL: '#FFE4D4', // bright tomato-orange mark; primaryD = button FILL (white-on 4.56:1, AA)
-  accentText: '#C93F0C', // deep tomato text on light — AA (4.82:1 on the new bg)
+  primary: '#FF5A24', primaryD: '#D4430D', primaryL: '#FFE3D6', // website orange mark; primaryD = button/selected-chip FILL (white-on 4.56:1, AA)
+  accentText: '#B8380E', // the website's "ember" — orange TEXT: AA on bg 5.45, surface 5.82, primaryL 4.77
   purple: '#6B4A93', purpleL: '#F1EAF8', purpleOn: '#5A3E7E',
-  ink: '#221E1B', ink2: '#34302B', soft: '#6A645E', muted: '#67615A',
-  surface: '#FFFFFF', bg: '#FFFAF6', bg2: '#F8EFE7', border: '#EFE2D6', border2: '#F4E9DE',
+  ink: '#1E1208', ink2: '#34302B', soft: '#6A645E', muted: '#67615A',
+  surface: '#FFFFFF', bg: '#FFF6F0', bg2: '#FBEEE4', border: '#F3E4DA', border2: '#F8EDE4',
   borderF: '#B08E7E',
   feature: '#1E1A16',
   green: '#127C43', green2: '#1F9D57', greenL: '#E6F3EC',
@@ -96,20 +104,20 @@ export const light: Palette = {
   unread: '#FFF3EC',
 };
 
-/** Dark — warm near-black, same accent, brighter semantics (dark bg lifts contrast). */
+/** Dark — warm charcoal, same accent, brighter semantics (dark bg lifts contrast). */
 export const dark: Palette = {
-  primary: '#FF7048', primaryD: '#D4430D', primaryL: '#3A241E', // same AA-safe fill as light (white-on 4.56:1) — buttons work identically in both themes
-  accentText: '#FF8659', // bright tomato text on dark — high contrast (7.75:1)
+  primary: '#FF6A3D', primaryD: '#D4430D', primaryL: '#3A241E', // same AA-safe fill as light (white-on 4.56:1) — buttons work identically in both themes
+  accentText: '#FF8659', // bright orange text on dark — AA on bg 7.83, surface 7.10, primaryL 6.07
   purple: '#9E7FD0', purpleL: '#2A2136', purpleOn: '#C9AEF0',
   ink: '#F4EFE8', ink2: '#E7DFD4', soft: '#B4A99B', muted: '#A09687',
-  surface: '#231E18', bg: '#17130F', bg2: '#2D271F', border: '#372F25', border2: '#2D271F',
+  surface: '#201C17', bg: '#15120F', bg2: '#2A241D', border: '#332C23', border2: '#2A241D',
   borderF: '#776C60',
   feature: '#241C15',
   green: '#22C55E', green2: '#22C55E', greenL: '#16281B',
   blue: '#38BDF8', blueL: '#122836', pink: '#FF5C93', pinkL: '#331A28', red: '#F26558', redL: '#3A1D1D', star: '#E0A020',
   amber: '#F5A524', amberL: '#2E2110',
   redD: '#D93A2B', // same absolute fill as light — white-on 4.58:1, AA in both themes
-  unread: 'rgba(226,74,56,.09)',
+  unread: 'rgba(255,90,36,.09)',
 };
 
 // Palettes are per-theme constants; freezing makes the "dark can never mutate light"

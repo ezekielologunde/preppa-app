@@ -14,7 +14,7 @@ import { guestGateAfterCheck, guestGateMode } from '../../src/lib/guestGateLogic
 import { useGuestSessionCheck } from '../../src/components/GuestGate';
 import { requestSignIn } from '../../src/lib/authRequest';
 
-type Tone = '' | 'amber' | 'purple' | 'blue' | 'pink' | 'green';
+type Tone = '' | 'amber' | 'blue' | 'pink' | 'green';
 interface Row { ico: string; cls: Tone; t: string; act: () => void }
 
 // Required for App Store / Play Store review — a discoverable in-app link to the privacy
@@ -65,7 +65,7 @@ export default function Profile() {
     { ico: 'card', cls: 'pink', t: 'Payment methods', act: () => router.push('/payments') },
   ];
   const support: Row[] = [
-    { ico: 'info', cls: 'purple', t: 'Your support requests', act: () => router.push('/tickets') },
+    { ico: 'info', cls: '', t: 'Your support requests', act: () => router.push('/tickets') },
     { ico: 'chat', cls: 'green', t: 'Contact support', act: () => openLink(CONTACT_URL) },
     { ico: 'help', cls: '', t: 'Help center', act: () => openLink(HELP_URL) },
     { ico: 'shield', cls: '', t: 'Privacy policy', act: () => openLink(PRIVACY_URL) },
@@ -210,7 +210,7 @@ export default function Profile() {
 
         <Group label="Preferences">
           <Pressable onPress={() => setDarkMode(!darkMode)} style={rowStyle(c, true)} accessibilityRole="switch" accessibilityLabel="Dark mode" accessibilityState={{ checked: darkMode }}>
-            <IconWell ico={darkMode ? 'bolt' : 'settings'} tone="purple" />
+            <IconWell ico={darkMode ? 'bolt' : 'settings'} tone="" />
             <Text style={[type(15, 700), { color: c.ink, flex: 1 }]}>Dark mode</Text>
             <Switch on={darkMode} />
           </Pressable>
@@ -269,7 +269,6 @@ function IconWell({ ico, tone }: { ico: string; tone: Tone }) {
   const map: Record<Tone, [string, string]> = {
     '': [c.bg2, c.ink2],
     amber: [c.primaryL, c.primary],
-    purple: [c.purpleL, c.purpleOn],
     blue: [c.blueL, c.blue],
     pink: [c.pinkL, c.pink],
     green: [c.greenL, c.green],

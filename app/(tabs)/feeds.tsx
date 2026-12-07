@@ -151,7 +151,7 @@ export default function Feeds() {
       {liveNow.length > 0 ? (
         <Press scale={0.9} onPress={() => (liveNow.length === 1 ? router.push(`/store/${liveNow[0].kitchenId}/live`) : setLiveSheet(true))} label="Live now"
           style={{ position: 'absolute', top: insets.top + 8, right: 14 }}>
-          <View style={{ height: 30, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: '#E11D48', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={{ height: 30, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: c.redD, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#fff' }} />
             <Text style={[type(12, 800), { color: '#fff' }]}>Live{liveNow.length > 1 ? ` (${liveNow.length})` : ''}</Text>
           </View>
@@ -161,13 +161,13 @@ export default function Feeds() {
       <Sheet visible={liveSheet} onClose={() => setLiveSheet(false)} title="Live now" scroll>
         {liveNow.map((l) => (
           <Press key={l.id} scale={0.98} onPress={() => { setLiveSheet(false); router.push(`/store/${l.kitchenId}/live`); }} style={{ marginBottom: 10 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: radius.lg, backgroundColor: 'rgba(0,0,0,.04)' }}>
-              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#E11D48' }} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: radius.lg, backgroundColor: c.bg2 }}>
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.redD }} />
               <View style={{ flex: 1 }}>
-                <Text style={[type(14.5, 800)]}>{l.kitchenName}</Text>
-                {l.title ? <Text style={[type(12, 600), { color: '#666', marginTop: 2 }]}>{l.title}</Text> : null}
+                <Text style={[type(14.5, 800), { color: c.ink }]}>{l.kitchenName}</Text>
+                {l.title ? <Text style={[type(12, 600), { color: c.muted, marginTop: 2 }]}>{l.title}</Text> : null}
               </View>
-              <Icon name="chevRight" size={16} color="#999" />
+              <Icon name="chevRight" size={16} color={c.muted} />
             </View>
           </Press>
         ))}

@@ -19,6 +19,7 @@ import { setViewerCoords } from '../data/supabaseRepository';
 import { geocodeAddress, type LatLng } from '../lib/geo';
 import { createSavedAddress, deleteSavedAddress, fetchSavedAddresses, updateSavedAddress } from '../lib/addresses';
 import { MAX_ORDER_ITEM_QUANTITY, normalizeOrderQuantity } from '../config/limits';
+import { NO_AREA } from '../lib/area';
 export type { ApplicationFields };
 
 export type PrepperStatus = 'none' | 'pending' | 'approved';
@@ -210,7 +211,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [tip, setTip] = useState(2);
   const [mode, setMode] = useState<'delivery' | 'pickup'>('delivery');
-  const [location, setLocation] = useState('Choose your area');
+  const [location, setLocation] = useState(NO_AREA);
   const [coords, setCoordsState] = useState<LatLng | null>(null);
   const [country, setCountry] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -680,7 +681,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setOrdersLoading(false);
     setTip(2);
     setMode('delivery');
-    setLocation('Choose your area');
+    setLocation(NO_AREA);
     setCoordsState(null); setViewerCoords(null);
     setCountry(null);
     setName('');

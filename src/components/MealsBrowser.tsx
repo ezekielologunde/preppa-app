@@ -91,7 +91,7 @@ export function MealsBrowser({ initialCat, initialGoal }: { initialCat?: string;
             const on = cat === x;
             return (
               <Press key={x} scale={0.94} onPress={() => setCat(x)} label={x} selected={on}>
-                <View style={{ height: 36, paddingHorizontal: 15, borderRadius: radius.pill, backgroundColor: on ? c.primary : c.surface, borderWidth: 1, borderColor: on ? c.primary : c.border, alignItems: 'center', justifyContent: 'center' }}>
+                <View style={{ height: 36, paddingHorizontal: 15, borderRadius: radius.pill, backgroundColor: on ? c.primaryD : c.surface, borderWidth: 1, borderColor: on ? c.primaryD : c.border, alignItems: 'center', justifyContent: 'center' }}>
                   <Text style={[type(13, 700), { color: on ? '#fff' : c.soft }]}>{x}</Text>
                 </View>
               </Press>
@@ -160,7 +160,7 @@ function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () 
   const c = useC();
   return (
     <Press scale={0.95} onPress={onPress} label={label} selected={on}>
-      <View style={{ height: 38, paddingHorizontal: 15, borderRadius: radius.pill, backgroundColor: on ? c.primary : c.bg2, borderWidth: 1, borderColor: on ? c.primary : c.border, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ height: 38, paddingHorizontal: 15, borderRadius: radius.pill, backgroundColor: on ? c.primaryD : c.bg2, borderWidth: 1, borderColor: on ? c.primaryD : c.border, alignItems: 'center', justifyContent: 'center' }}>
         <Text style={[type(13.5, 700), { color: on ? '#fff' : c.soft }]}>{label}</Text>
       </View>
     </Press>

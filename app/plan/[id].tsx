@@ -244,7 +244,7 @@ function RealPlanDetail({ plan }: { plan: Plan }) {
   return (
     <Screen bg={c.surface}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 120 }}>
-        <GradBox grad={['#A855F7', c.purple]} img={plan.coverUrl ?? undefined} style={{ height: 200 }}>
+        <GradBox grad={[c.primary, c.primaryD]} img={plan.coverUrl ?? undefined} style={{ height: 200 }}>
           <HeroTopBar topInset={insets.top} onBack={() => router.back()} />
           <View pointerEvents="none" style={{ position: 'absolute', bottom: 34, left: 18, height: 24, borderRadius: radius.pill, paddingHorizontal: 9, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(0,0,0,.28)' }}>
             <Icon name="repeat" size={11} color="#fff" />
@@ -280,7 +280,7 @@ function RealPlanDetail({ plan }: { plan: Plan }) {
             <View style={{ flexDirection: 'row', gap: 6, marginBottom: 4 }}>
               {Array.from({ length: rotationWeeks }, (_, w) => w).map((w) => (
                 <Press key={w} onPress={() => setPreviewWeek(w)}>
-                  <View style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.pill, backgroundColor: previewWeek === w ? c.primary : c.bg2 }}>
+                  <View style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.pill, backgroundColor: previewWeek === w ? c.primaryD : c.bg2 }}>
                     <Text style={[type(12, 800), { color: previewWeek === w ? '#fff' : c.ink }]}>Week {w + 1}</Text>
                   </View>
                 </Press>
@@ -329,7 +329,7 @@ function DayChip({ label, on, onPress }: { label: string; on: boolean; onPress: 
   const c = useC();
   return (
     <Press scale={0.95} onPress={onPress}>
-      <View style={{ height: 36, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: on ? c.primary : c.bg2, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ height: 36, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: on ? c.primaryD : c.bg2, alignItems: 'center', justifyContent: 'center' }}>
         <Text style={[type(13, 800), { color: on ? '#fff' : c.soft }]}>{label}</Text>
       </View>
     </Press>

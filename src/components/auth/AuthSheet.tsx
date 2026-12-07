@@ -116,7 +116,7 @@ export function AuthSheet({ visible, title, success, onDismiss, onAccountEmail, 
   };
   const onCodeNext = () => { setRecoveryPassword(''); go('verified'); onSignedIn(); };
 
-  const linkStyle = [type(13.5, 700), { color: c.primary }];
+  const linkStyle = [type(13.5, 700), { color: c.accentText }];
   let body: React.ReactNode = null;
   if (shown === 'email' || shown === 'password' || shown === 'create') {
     const mode = shown === 'create' ? 'signup' : 'signin';

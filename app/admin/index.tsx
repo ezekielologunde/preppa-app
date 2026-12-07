@@ -14,7 +14,7 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: 'br
   const c = useC();
   return (
     <View style={{ flex: 1, minWidth: 150, backgroundColor: c.surface, borderRadius: radius.card, borderWidth: 1, borderColor: c.border2, padding: 16 }}>
-      <Text style={[type(26, 900), { color: tone === 'brand' ? c.primary : c.ink, letterSpacing: -0.8 }, tnum]}>{value}</Text>
+      <Text style={[type(26, 900), { color: tone === 'brand' ? c.accentText : c.ink, letterSpacing: -0.8 }, tnum]}>{value}</Text>
       <Text style={[type(12, 700), { color: c.muted, textTransform: 'uppercase', letterSpacing: 0.4, marginTop: 4 }]}>{label}</Text>
     </View>
   );

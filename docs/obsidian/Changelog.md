@@ -8,6 +8,10 @@ tags: [project/preppa, type/changelog]
 
 # Changelog
 
+## App palette back to the website's orange and cream (2026-12-07)
+
+Owner decision: the app uses the preppa.live palette again. Light theme: primary `#FF5A24`, cream bg `#FFF6F0`, ink `#1E1208`, and the other backgrounds, tints and borders from the July landing match (`c636378`), light and dark. The AA-darkened tokens stay (`primaryD` `#D4430D`, `muted`); light `accentText` is now the website's ember `#B8380E`, which also clears AA on the `primaryL` tint (the old value was 4.12:1). Root and stack backgrounds read the theme instead of the old `#FAFAF9` / `#15120F` literals, and the Android adaptive-icon background is `#FF5A24`. Every selected chip is `primaryD` with white text; orange text (links, prices, tab labels) uses `accentText`. Off-brand literals (purple/blue/green/pink experience tiles, plan purple, analytics bars, live and record reds, success green) now come from theme tokens. The Feed "Live now" sheet text uses theme colours, so it reads in dark mode. Home no longer says "opening near Choose your area" before an area is picked (it says "near you", via `src/lib/area.ts`), and the Delivery / Pickup / Private Chef strip fills the row without icons under 440px so no label is cut at 375px. `DESIGN.md` updated, including the selected-chip rule. Pinned by `tests/themeContrast.test.ts` (WCAG contrast of every text and fill pair, both themes) and `tests/areaLabel.test.ts`. Not deployed.
+
 ## Build tools updated to close 12 dependency alerts (2026-12-07)
 
 cross-spawn, glob, minimatch, node-forge, terser and ws moved to patched versions, each at least a week old; the `@expo/fingerprint` override pins follow. None is part of the exported web bundle. Known limit: glob 14.0.6 ships a bundled copy of an older minimatch that `npm audit` cannot see; recheck when a newer glob release is a week old. No signed native build was tested, so check one before publishing an over-the-air update.

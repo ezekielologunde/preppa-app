@@ -152,8 +152,8 @@ export default function EditProfile() {
                 const on = dietary.includes(d);
                 return (
                   <Press key={d} scale={0.96} onPress={() => toggleDiet(d)} label={`${on ? 'Remove' : 'Add'} ${d}`}>
-                    <View style={{ height: 38, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1.5, borderColor: on ? c.primary : c.border, backgroundColor: on ? c.primaryL : c.surface, alignItems: 'center', justifyContent: 'center' }}>
-                      <Text style={[type(13, 700), { color: on ? c.primaryD : c.soft }]}>{d}</Text>
+                    <View style={{ height: 38, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1.5, borderColor: on ? c.primaryD : c.border, backgroundColor: on ? c.primaryD : c.surface, alignItems: 'center', justifyContent: 'center' }}>
+                      <Text style={[type(13, 700), { color: on ? '#fff' : c.soft }]}>{d}</Text>
                     </View>
                   </Press>
                 );

@@ -380,7 +380,7 @@ export default function CreateExperienceFlow() {
                <View style={{ width: 74 }}><KInput value={s.seats} onChange={(v) => setSess(i, { seats: v.replace(/\D/g, '') })} placeholder="Seats" accessibilityLabel={`Session ${i + 1} seats`} maxLength={3} /></View>
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <Text style={[type(11.5, 700), { color: locked ? c.primary : c.muted }]}>{locked ? `${s.seatsTaken} of ${s.seats} booked` : 'No bookings yet'}</Text>
+                  <Text style={[type(11.5, 700), { color: locked ? c.accentText : c.muted }]}>{locked ? `${s.seatsTaken} of ${s.seats} booked` : 'No bookings yet'}</Text>
                   {locked ? (
                     <Press scale={0.95} disabled={busy} onPress={() => requestCancelBooked(i, s)} label="Cancel session"><Text style={[type(12, 800), { color: busy ? c.muted : c.red }]}>Cancel session</Text></Press>
                   ) : (

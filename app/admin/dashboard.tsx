@@ -10,7 +10,7 @@ import { ErrorRetry } from '../../src/components/admin/states';
 
 function Card({ label, value, tone, hint }: { label: string; value: string; tone?: 'brand' | 'red' | 'plain'; hint?: string }) {
   const c = useC();
-  const color = tone === 'brand' ? c.primary : tone === 'red' ? c.red : c.ink;
+  const color = tone === 'brand' ? c.accentText : tone === 'red' ? c.red : c.ink;
   return (
     <View style={{ flex: 1, minWidth: 150, backgroundColor: c.surface, borderRadius: radius.card, borderWidth: 1, borderColor: c.border2, padding: 16 }}>
       <Text style={[type(24, 900), { color, letterSpacing: -0.7 }, tnum]}>{value}</Text>

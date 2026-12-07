@@ -156,7 +156,7 @@ export function BalanceStrip({ summary }: { summary: KitchenDashboardSummary | n
   const todayDollars = (summary?.today_cents ?? 0) / 100;
   return (
     <View style={{ marginHorizontal: 20, marginTop: 18, padding: 18, borderRadius: 22, backgroundColor: c.feature, overflow: 'hidden' }}>
-      <View style={{ position: 'absolute', right: -50, top: -50, width: 170, height: 170, borderRadius: 85, backgroundColor: 'rgba(242,107,29,.28)' }} />
+      <View style={{ position: 'absolute', right: -50, top: -50, width: 170, height: 170, borderRadius: 85, backgroundColor: 'rgba(255,90,36,.28)' }} />
       <Press scale={0.93} onPress={() => router.push('/hub/money')} style={{ position: 'absolute', right: 18, top: 18, zIndex: 2 }}>
         <View style={{ height: 36, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: c.primaryD, flexDirection: 'row', alignItems: 'center', gap: 6, ...shadow.brand }}>
           <Icon name="bank" size={15} color="#fff" />
@@ -298,9 +298,9 @@ export function KChoice({ label, on, onPress, check }: { label: string; on: bool
   const c = useC();
   return (
     <Press scale={0.96} onPress={onPress} label={label} selected={on}>
-      <View style={{ height: 42, paddingHorizontal: 16, borderRadius: 12, backgroundColor: on ? c.primaryL : c.bg2, borderWidth: 1.5, borderColor: on ? c.primary : 'transparent', flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-        {check && on ? <Icon name="check" size={13} color={c.primaryD} /> : null}
-        <Text style={[type(13.5, 800), { color: on ? c.primaryD : c.soft }]}>{label}</Text>
+      <View style={{ height: 42, paddingHorizontal: 16, borderRadius: 12, backgroundColor: on ? c.primaryD : c.bg2, borderWidth: 1.5, borderColor: on ? c.primaryD : 'transparent', flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+        {check && on ? <Icon name="check" size={13} color="#fff" /> : null}
+        <Text style={[type(13.5, 800), { color: on ? '#fff' : c.soft }]}>{label}</Text>
       </View>
     </Press>
   );

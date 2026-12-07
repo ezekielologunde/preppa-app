@@ -55,25 +55,19 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'mine', label: 'My Plans' },
 ];
 
-/** Tinted card palette per key (mirrors the service-card look). */
-function tints(c: Palette): Record<string, { bg: string; g: [string, string] }> {
-  return {
-    amber: { bg: c.primaryL, g: ['#FF8A4C', c.primary] },
-    purple: { bg: c.purpleL, g: ['#A855F7', c.purple] },
-    green: { bg: c.greenL, g: ['#34D399', c.green] },
-    blue: { bg: c.blueL, g: ['#38BDF8', c.blue] },
-    red: { bg: c.pinkL, g: ['#FB7185', c.pink] },
-  };
+/** One brand tint for every service tile (the one-accent rule; no per-category rainbow). */
+function tileTint(c: Palette): { bg: string; g: [string, string] } {
+  return { bg: c.primaryL, g: [c.primary, c.primaryD] };
 }
 
 // Real service categories (DB enum) → tile look. Order = the "book a cook" menu.
-const CATS: { cat: ServiceCategory; ico: string; cls: string; sub: string }[] = [
-  { cat: 'meal_plan', ico: 'repeat', cls: 'purple', sub: 'A cook designs your weekly plan' },
-  { cat: 'cook_at_home', ico: 'chefhat', cls: 'amber', sub: 'A prepper cooks in your kitchen' },
-  { cat: 'private_dinner', ico: 'utensils', cls: 'purple', sub: 'A hosted dinner for your table' },
-  { cat: 'catering', ico: 'box', cls: 'blue', sub: 'Food for your event or party' },
-  { cat: 'consultation', ico: 'chat', cls: 'green', sub: 'Plan your week with a pro' },
-  { cat: 'class', ico: 'spark', cls: 'red', sub: 'Learn a dish, hands-on' },
+const CATS: { cat: ServiceCategory; ico: string; sub: string }[] = [
+  { cat: 'meal_plan', ico: 'repeat', sub: 'A cook designs your weekly plan' },
+  { cat: 'cook_at_home', ico: 'chefhat', sub: 'A prepper cooks in your kitchen' },
+  { cat: 'private_dinner', ico: 'utensils', sub: 'A hosted dinner for your table' },
+  { cat: 'catering', ico: 'box', sub: 'Food for your event or party' },
+  { cat: 'consultation', ico: 'chat', sub: 'Plan your week with a pro' },
+  { cat: 'class', ico: 'spark', sub: 'Learn a dish, hands-on' },
 ];
 
 const chip = { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5, height: 22, paddingHorizontal: 9, borderRadius: radius.pill };
@@ -123,12 +117,11 @@ function NeedGrid() {
   const cols = useColumns(w);
   const gap = 12;
   const cardW = w > 0 ? (w - gap * (cols - 1)) / cols : 0;
-  const t = tints(c);
+  const tint = tileTint(c);
   return (
     <View style={{ paddingHorizontal: 16 }}>
       <View onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)} style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>
         {w > 0 && CATS.map((s) => {
-          const tint = t[s.cls] ?? t.amber;
           return (
             <Press key={s.cat} scale={0.97} onPress={() => router.push(`/service-request?category=${s.cat}`)} style={{ width: cardW }}>
               <View style={{ backgroundColor: tint.bg, borderRadius: radius.xl, padding: 15, paddingTop: 16 }}>

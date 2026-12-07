@@ -153,7 +153,7 @@ export function Auth({ mode, onNext, onRecovery, passwordMin = 8, mapError, mapN
   // CONSENT_TEXT with "Terms" and "Privacy Policy" as links.
   const consentLine = (
     <>
-      By continuing you agree to the <Text accessibilityRole="link" onPress={(e) => openLegal(TERMS_URL, e)} style={{ color: c.primary, textDecorationLine: 'underline' }}>Terms</Text> and <Text accessibilityRole="link" onPress={(e) => openLegal(PRIVACY_URL, e)} style={{ color: c.primary, textDecorationLine: 'underline' }}>Privacy Policy</Text>.
+      By continuing you agree to the <Text accessibilityRole="link" onPress={(e) => openLegal(TERMS_URL, e)} style={{ color: c.accentText, textDecorationLine: 'underline' }}>Terms</Text> and <Text accessibilityRole="link" onPress={(e) => openLegal(PRIVACY_URL, e)} style={{ color: c.accentText, textDecorationLine: 'underline' }}>Privacy Policy</Text>.
     </>
   );
   const inputStyle = (hasErr: boolean) => [stt.input, { backgroundColor: c.surface, borderColor: hasErr ? c.red : c.border, color: c.ink }];
@@ -174,7 +174,7 @@ export function Auth({ mode, onNext, onRecovery, passwordMin = 8, mapError, mapN
         <View style={{ height: 14 }} />
         <Text style={[type(12.5, 800), { color: c.soft, marginBottom: 8 }]}>{recovering ? 'New password' : 'Password'}</Text>
       <TextInput value={password} onChangeText={(t) => { setPassword(t); clearMsgs(); }} onSubmitEditing={submit} secureTextEntry autoCapitalize="none" autoComplete={mode === 'signup' || recovering ? 'password-new' : 'password'} textContentType={mode === 'signup' || recovering ? 'newPassword' : 'password'} placeholder={mode === 'signup' || recovering ? `At least ${passwordMin} characters` : 'Your password'} placeholderTextColor={c.muted} accessibilityLabel={recovering ? 'New password' : 'Password'} style={inputStyle(!!err)} />
-      {mode === 'signin' ? <Pressable onPress={() => { setRecovering((v) => !v); setErr(null); setInfo(null); setPassword(''); }} accessibilityRole="button" style={{ marginTop: 11, alignSelf: 'flex-end' }}><Text style={[type(13, 700), { color: c.primary }]}>{recovering ? 'Back to sign in' : 'Forgot password?'}</Text></Pressable> : null}
+      {mode === 'signin' ? <Pressable onPress={() => { setRecovering((v) => !v); setErr(null); setInfo(null); setPassword(''); }} accessibilityRole="button" style={{ marginTop: 11, alignSelf: 'flex-end' }}><Text style={[type(13, 700), { color: c.accentText }]}>{recovering ? 'Back to sign in' : 'Forgot password?'}</Text></Pressable> : null}
         {showConsent && consentMode === 'notice' ? <Text style={[type(12.5, 600), { color: c.soft, marginTop: 14 }]}>{consentLine}</Text> : null}
         {showConsent && consentMode === 'checkbox' ? (
           <Pressable onPress={() => { if (consent) consent.onChange(!consent.checked); clearMsgs(); }} accessibilityRole="checkbox" accessibilityState={{ checked: !!consent?.checked }} accessibilityLabel={CONSENT_TEXT} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 }}>

@@ -296,7 +296,7 @@ function IntervalPill({ on, onPress, title, price, unit, badge }: { on: boolean;
         {badge ? <View style={{ backgroundColor: c.greenL, borderRadius: 99, paddingHorizontal: 8, paddingVertical: 2 }}><Text style={[type(10, 900), { color: c.green }]}>{badge}</Text></View> : null}
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 3, marginTop: 8 }}>
-        <Text style={[type(22, 900), { color: on ? c.primary : c.ink, letterSpacing: -0.5 }]}>{price}</Text>
+        <Text style={[type(22, 900), { color: on ? c.accentText : c.ink, letterSpacing: -0.5 }]}>{price}</Text>
         <Text style={[type(12, 700), { color: c.soft }]}>{unit}</Text>
       </View>
     </Press>

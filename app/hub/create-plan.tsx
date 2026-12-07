@@ -376,7 +376,7 @@ export default function CreatePlanFlow() {
               const on = days.includes(d.key);
               return (
                 <Press key={d.key} scale={0.95} onPress={() => toggleDay(d.key)}>
-                  <View style={{ height: 36, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: on ? c.primary : c.bg2, borderWidth: 1, borderColor: on ? c.primary : c.border, alignItems: 'center', justifyContent: 'center' }}>
+                  <View style={{ height: 36, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: on ? c.primaryD : c.bg2, borderWidth: 1, borderColor: on ? c.primaryD : c.border, alignItems: 'center', justifyContent: 'center' }}>
                     <Text style={[type(13, 800), { color: on ? '#fff' : c.soft }]}>{d.label}</Text>
                   </View>
                 </Press>
@@ -405,7 +405,7 @@ export default function CreatePlanFlow() {
                 const filled = Object.values(qtyByWeek[w] ?? {}).some((n) => n > 0);
                 return (
                   <Press key={w} onPress={() => setActiveWeek(w)}>
-                    <View style={{ paddingHorizontal: 13, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: activeWeek === w ? c.primary : c.bg2, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                    <View style={{ paddingHorizontal: 13, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: activeWeek === w ? c.primaryD : c.bg2, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                       <Text style={[type(12.5, 800), { color: activeWeek === w ? '#fff' : c.ink }]}>Week {w + 1}</Text>
                       {!filled ? <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: activeWeek === w ? '#fff' : c.muted }} /> : null}
                     </View>

@@ -160,8 +160,8 @@ function Cuisine({ onNext }: { onNext: () => void }) {
           const on = sel.includes(x);
           return (
             <Press key={x} scale={0.94} onPress={() => toggle(x)}>
-              <View style={[stt.cuis, { backgroundColor: on ? c.primaryL : c.surface, borderColor: on ? c.primaryL : c.border2 }]}>
-                <Text style={[type(14, on ? 800 : 700), { color: on ? c.accentText : c.ink }]}>{x}</Text>
+              <View style={[stt.cuis, { backgroundColor: on ? c.primaryD : c.surface, borderColor: on ? c.primaryD : c.border2 }]}>
+                <Text style={[type(14, on ? 800 : 700), { color: on ? '#fff' : c.ink }]}>{x}</Text>
               </View>
             </Press>
           );

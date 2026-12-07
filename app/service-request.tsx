@@ -424,8 +424,8 @@ function TimeSheet({ visible, onClose, value, onSelect }: { visible: boolean; on
   return (
     <Sheet visible={visible} onClose={onClose} title="Select a time" scroll>
       <Press scale={0.98} onPress={() => { onSelect(''); onClose(); }}>
-        <View style={{ height: 46, borderRadius: radius.md, backgroundColor: !value ? c.primaryL : c.bg2, borderWidth: 1, borderColor: !value ? c.primary : c.border, alignItems: 'center', justifyContent: 'center', marginBottom: 10 }}>
-          <Text style={[type(13.5, 800), { color: !value ? c.primaryD : c.soft }]}>Flexible / any time</Text>
+        <View style={{ height: 46, borderRadius: radius.md, backgroundColor: !value ? c.primaryD : c.bg2, borderWidth: 1, borderColor: !value ? c.primaryD : c.border, alignItems: 'center', justifyContent: 'center', marginBottom: 10 }}>
+          <Text style={[type(13.5, 800), { color: !value ? '#fff' : c.soft }]}>Flexible / any time</Text>
         </View>
       </Press>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>

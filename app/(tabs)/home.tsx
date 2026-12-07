@@ -32,6 +32,7 @@ export default function HomeScreen() {
   const { location, coords, setLocation, setCoords, setCountry, toast, cartCount, notifCount, firstName, mode, setMode } = useStore();
   const { width } = useWindowDimensions();
   const wide = width >= 700; // logo + actions live in the SideRail on wide screens
+  const compactModes = width < 440; // phone widths: mode strip fills the row, labels only
   const [cartOpen, setCartOpen] = React.useState(false);
   const [locPicker, setLocPicker] = React.useState(false);
   const [locBusy, setLocBusy] = React.useState(false);
@@ -116,15 +117,17 @@ export default function HomeScreen() {
             <Text style={[type(17, 400), { color: c.soft, marginTop: 10 }]}>What sounds good tonight?</Text>
           </View>
 
-          {/* mode toggle — Delivery · Pickup · Private Chef */}
-          <View style={{ flexDirection: 'row', alignSelf: 'flex-start', gap: 4, marginTop: 24, backgroundColor: c.bg2, padding: 5, borderRadius: 15 }}>
+          {/* mode toggle — Delivery · Pickup · Private Chef. On phone widths the three labels
+              don't fit beside their icons ("Private Chef" was cut off at 375px), so the strip
+              spans the row, segments share it, and the icons drop out. */}
+          <View style={{ flexDirection: 'row', alignSelf: compactModes ? 'stretch' : 'flex-start', gap: 4, marginTop: 24, backgroundColor: c.bg2, padding: 5, borderRadius: 15 }}>
             {MODES.map((m) => {
               const on = m.id === mode; // 'chef' is never the active fulfillment mode — it navigates
               return (
-                <Press key={m.id} scale={0.96} onPress={() => pickMode(m.id)} label={m.t} selected={on}>
-                  <View style={{ height: 46, paddingHorizontal: 18, borderRadius: 11, flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: on ? c.surface : 'transparent', borderWidth: 1, borderColor: on ? c.border : 'transparent', ...(on ? shadow.soft : {}) }}>
-                    <Icon name={m.ico} size={16} color={on ? c.primary : c.soft} />
-                    <Text style={[type(14.5, on ? 600 : 500), { color: on ? c.ink : c.soft }]}>{m.t}</Text>
+                <Press key={m.id} scale={0.96} onPress={() => pickMode(m.id)} label={m.t} selected={on} style={compactModes ? { flexGrow: 1, flexShrink: 1 } : undefined}>
+                  <View style={{ height: 46, paddingHorizontal: compactModes ? 10 : 18, borderRadius: 11, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: on ? c.surface : 'transparent', borderWidth: 1, borderColor: on ? c.border : 'transparent', ...(on ? shadow.soft : {}) }}>
+                    {compactModes ? null : <Icon name={m.ico} size={16} color={on ? c.primary : c.soft} />}
+                    <Text numberOfLines={1} style={[type(14.5, on ? 600 : 500), { color: on ? c.ink : c.soft }]}>{m.t}</Text>
                   </View>
                 </Press>
               );
