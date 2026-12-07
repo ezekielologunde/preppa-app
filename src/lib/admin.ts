@@ -105,6 +105,45 @@ export async function dashboardMetrics(days = 7): Promise<AdminDashboardMetrics 
   return (data?.[0] as AdminDashboardMetrics) ?? null;
 }
 
+export interface AdminSignupDay {
+  day: string; // YYYY-MM-DD, Central time
+  new_accounts: number;
+  new_waitlist: number;
+  new_cook_applications: number;
+}
+
+/** Daily sign-up counts for the admin dashboard (counts only, no personal data). */
+export async function signupSummary(days = 14): Promise<AdminSignupDay[]> {
+  ensureWeb();
+  const { data, error } = await supabase.rpc('admin_signup_summary', { p_days: days });
+  if (error) throw error;
+  const rows = (data as AdminSignupDay[]) ?? [];
+  // An admin always gets one zero-filled row per day, so an empty list can only mean the server did
+  // not treat this session as an admin. Say so instead of letting the dashboard read it as "0 sign-ups".
+  if (rows.length === 0) throw new Error('Not authorized to view sign-ups');
+  return rows.map((r) => ({
+    day: r.day,
+    new_accounts: Number(r.new_accounts),
+    new_waitlist: Number(r.new_waitlist),
+    new_cook_applications: Number(r.new_cook_applications),
+  }));
+}
+
+export interface AdminRecentSignup {
+  user_id: string;
+  display_name: string | null;
+  role: string;
+  created_at: string;
+}
+
+/** The newest accounts (display name and role only), limited server-side. */
+export async function recentSignups(limit = 8): Promise<AdminRecentSignup[]> {
+  ensureWeb();
+  const { data, error } = await supabase.rpc('admin_recent_signups', { p_limit: limit });
+  if (error) throw error;
+  return (data as AdminRecentSignup[]) ?? [];
+}
+
 export async function listApplications(): Promise<AdminApplication[]> {
   ensureWeb();
   const { data, error } = await supabase.rpc('admin_list_applications');
