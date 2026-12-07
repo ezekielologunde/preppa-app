@@ -105,6 +105,26 @@ export async function dashboardMetrics(days = 7): Promise<AdminDashboardMetrics 
   return (data?.[0] as AdminDashboardMetrics) ?? null;
 }
 
+export interface AdminSignupDay {
+  day: string; // YYYY-MM-DD, Central time
+  new_accounts: number;
+  new_waitlist: number;
+  new_cook_applications: number;
+}
+
+/** Daily sign-up counts for the admin dashboard (counts only, no personal data). */
+export async function signupSummary(days = 14): Promise<AdminSignupDay[]> {
+  ensureWeb();
+  const { data, error } = await supabase.rpc('admin_signup_summary', { p_days: days });
+  if (error) throw error;
+  return ((data as AdminSignupDay[]) ?? []).map((r) => ({
+    day: r.day,
+    new_accounts: Number(r.new_accounts),
+    new_waitlist: Number(r.new_waitlist),
+    new_cook_applications: Number(r.new_cook_applications),
+  }));
+}
+
 export async function listApplications(): Promise<AdminApplication[]> {
   ensureWeb();
   const { data, error } = await supabase.rpc('admin_list_applications');

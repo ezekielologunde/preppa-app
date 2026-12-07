@@ -861,6 +861,32 @@ begin
   end if;
 end $$;
 
+-- Admin sign-up summary (20261206190000): admin-only, counts only, bounded, zero-filled.
+do $$
+declare
+  v_src text;
+begin
+  if has_function_privilege('anon', 'public.admin_signup_summary(int)', 'execute') then
+    raise exception 'REGRESSION: anon can call admin_signup_summary() directly';
+  end if;
+  if not has_function_privilege('authenticated', 'public.admin_signup_summary(int)', 'execute') then
+    raise exception 'REGRESSION: authenticated lost admin_signup_summary() -- it self-gates via is_admin(), the dashboard card is broken';
+  end if;
+  if (select count(*) from public.admin_signup_summary(14)) <> 0 then
+    raise exception 'REGRESSION: admin_signup_summary() returned rows for a non-admin caller in this test session';
+  end if;
+  select pg_get_functiondef('public.admin_signup_summary(int)'::regprocedure) into v_src;
+  if position('public.is_admin()' in v_src) = 0 then
+    raise exception 'REGRESSION: admin_signup_summary() lost its is_admin() gate';
+  end if;
+  if position('least(coalesce(p_days, 14), 90)' in v_src) = 0 then
+    raise exception 'REGRESSION: admin_signup_summary() lost its 90-day cap';
+  end if;
+  if v_src ~* 'email' then
+    raise exception 'REGRESSION: admin_signup_summary() must return counts only, never email addresses';
+  end if;
+end $$;
+
 rollback;
 
 select 'all regression checks passed' as result;
