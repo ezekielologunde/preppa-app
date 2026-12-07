@@ -7,7 +7,7 @@ import { computeTotals, Totals } from '../data/totals';
 export { computeTotals } from '../data/totals';
 export type { Totals } from '../data/totals';
 import { useC } from '../theme/ThemeContext';
-import { type, radius, shadow, tnum } from '../theme/theme';
+import { type, radius, shadow, tnum, light } from '../theme/theme';
 import { Icon, Press, GradBox } from '../ui';
 
 export function useTotals(cart: CartLine[], tip: number, mode: 'delivery' | 'pickup'): Totals {
@@ -115,7 +115,7 @@ export function HeroBtn({ icon, onPress, color, label }: { icon: string; onPress
 function BurstRing() {
   const c = useC();
   return (
-    <LinearGradient colors={[c.green2, c.green]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ width: 104, height: 104, borderRadius: 52, alignItems: 'center', justifyContent: 'center', shadowColor: c.green, shadowOpacity: 0.4, shadowRadius: 20, shadowOffset: { width: 0, height: 10 }, elevation: 6 }}>
+    <LinearGradient colors={[light.green2, light.green]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ width: 104, height: 104, borderRadius: 52, alignItems: 'center', justifyContent: 'center', shadowColor: c.green, shadowOpacity: 0.4, shadowRadius: 20, shadowOffset: { width: 0, height: 10 }, elevation: 6 }}>
       <Icon name="check" size={52} color="#fff" />
     </LinearGradient>
   );
