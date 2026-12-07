@@ -1,3 +1,10 @@
+-- OPERATOR NOTE: on the production project this migration was applied together with one extra statement,
+-- insert into public.stuck_payment_sweep_state (id, last_success_at) values (true, now()) on conflict (id) do nothing;
+-- Reason: the first run (no state row) scans every succeeded PaymentIntent, and production held 760 old test-mode
+-- ones (all older than 30 days, none matching an order), which would have produced one digest alert and 760 permanent
+-- audit_log rows. The statement is deliberately not part of this file: a fresh project has no such backlog. On any
+-- project whose stripe mirror already holds old unmatched succeeded PaymentIntents, seed that row in the same run.
+
 -- Web launch task 1.12 (docs/web-launch/DESIGN.md): stuck-payment sweep.
 --
 -- public.reconcile_paid_pi() (latest: 20260808030007_high_wire_cook_pro_fee_discount.sql) marks the

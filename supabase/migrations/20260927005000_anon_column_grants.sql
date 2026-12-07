@@ -1,3 +1,7 @@
+-- Applied on production with this header: fail fast instead of queueing behind long transactions while the
+-- revokes below take ACCESS EXCLUSIVE locks.
+set local lock_timeout = '5s';
+
 -- Web launch S12 (SECURITY-SPEC 7, DESIGN 2.2): signed-out visitors (role anon) read only the
 -- columns guest browse uses on kitchens, reviews, plans and plan_items.
 --
