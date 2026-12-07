@@ -2,11 +2,15 @@
 project: Preppa
 type: changelog
 status: active
-last_updated: 2026-11-26
+last_updated: 2026-12-07
 tags: [project/preppa, type/changelog]
 ---
 
 # Changelog
+
+## Build tools updated to close 12 dependency alerts (2026-12-07)
+
+cross-spawn, glob, minimatch, node-forge, terser and ws moved to patched versions, each at least a week old; the `@expo/fingerprint` override pins follow. None is part of the exported web bundle. Known limit: glob 14.0.6 ships a bundled copy of an older minimatch that `npm audit` cannot see; recheck when a newer glob release is a week old. No signed native build was tested, so check one before publishing an over-the-air update.
 
 ## Prepper and admin guards wait for the account state; Connect return survives sign-out (2026-11-26)
 
