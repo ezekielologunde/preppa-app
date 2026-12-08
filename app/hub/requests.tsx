@@ -10,7 +10,7 @@ import { money } from '../../src/data/data';
 import { KBtn } from '../(tabs)/my-hub';
 import { listIncomingRequests, submitQuote, SERVICE_LABELS, type IncomingRequest, listMyKitchenBookings, completeBooking, cancelBooking, type KitchenBookingView } from '../../src/lib/services';
 import { confirmAction } from '../../src/lib/confirm';
-import { isCookAgreementRequired } from '../../src/lib/cookAgreementGateLogic';
+import { quoteSubmitErrorAction } from '../../src/lib/cookAgreementGateLogic';
 
 export default function HubRequests() {
   const c = useC();
@@ -176,9 +176,10 @@ function RequestCard({ r, onQuoted, toast }: { r: IncomingRequest; onQuoted: () 
     quoteInFlight.current = true;
     setBusy(true);
     try { await submitQuote({ requestId: r.requestId, amountCents: amt, depositCents: dep, note: note.trim() || undefined }); toast('Quote sent', 'check', true); setOpen(false); onQuoted(); }
-    catch (e: any) {
-      if (isCookAgreementRequired(e)) { toast('Accept the updated Cook Agreement to send quotes.', 'info'); router.push('/hub/agreement'); return; }
-      toast(e?.message || 'Could not send quote', 'info');
+    catch (e) {
+      const action = quoteSubmitErrorAction(e);
+      toast(action.message, 'info');
+      if (action.kind === 'openAgreement') router.push('/hub/agreement');
     }
     finally { quoteInFlight.current = false; setBusy(false); }
   };

@@ -14,7 +14,7 @@ export const AGREEMENT_VERSION_OUTDATED = 'agreement_version_outdated';
 export const NO_KITCHEN = 'no_kitchen';
 
 /** Banner copy on My Hub. */
-export const AGREEMENT_BANNER_TEXT = 'The Cook Agreement changed. Your listings are hidden until you accept.';
+export const AGREEMENT_BANNER_TEXT = 'The Cook Agreement changed. Accept it to keep taking new orders.';
 
 /** One line on what changed in the current version. */
 export const AGREEMENT_WHAT_CHANGED = 'What changed: you now disclose every major allergen in a dish when you list it.';
@@ -133,4 +133,50 @@ export function isCookAgreementRequired(e: unknown): boolean {
   const err = e as { message?: unknown; code?: unknown };
   if (err.code === COOK_AGREEMENT_REQUIRED) return true;
   return typeof err.message === 'string' && err.message.includes(COOK_AGREEMENT_REQUIRED);
+}
+
+/** What a screen does with a refusal or failure: send the cook to /hub/agreement, or only show a toast. */
+export type GateAction = { kind: 'openAgreement'; message: string } | { kind: 'toast'; message: string };
+
+export const PLAN_NOT_PUBLISHED_AGREEMENT = 'Your plan wasn’t published. Accept the updated Cook Agreement, then tap Publish plan again.';
+export const PLAN_PUBLISHED_NOT_LINKED_AGREEMENT = 'Your plan was published but isn’t linked to the request yet. Accept the updated Cook Agreement, then tap Publish plan again to link it.';
+export const QUOTE_AGREEMENT_REQUIRED = 'Your quote wasn’t sent. Accept the updated Cook Agreement to send quotes.';
+
+function errorText(e: unknown, fallback: string): string {
+  const m = e && typeof e === 'object' ? (e as { message?: unknown }).message : undefined;
+  return typeof m === 'string' && m ? m : fallback;
+}
+
+/**
+ * create-plan, before anything is saved. A plan that answers a customer request is not published
+ * while the cook has an unaccepted agreement: linking it would be refused, leaving a published plan
+ * that answers nothing. Drafts and plans not tied to a request never load the status.
+ */
+export async function planPublishPreflight(input: {
+  forRequest: boolean;
+  asDraft: boolean;
+  loadStatus: () => Promise<AgreementStatus>;
+}): Promise<GateAction | null> {
+  if (input.asDraft || !input.forRequest) return null;
+  const status = await input.loadStatus();
+  // Only a definite "not accepted" stops the publish. If the status can't be read, the server decides.
+  return status.kind === 'required' ? { kind: 'openAgreement', message: PLAN_NOT_PUBLISHED_AGREEMENT } : null;
+}
+
+/**
+ * create-plan, after a save failed. `published` is true when the plan is live, whether from this
+ * attempt or an earlier one on the same screen (the screen keeps that plan's id, so tapping
+ * Publish plan again updates it instead of creating another).
+ */
+export function planSubmitErrorAction(e: unknown, published: boolean): GateAction {
+  if (isCookAgreementRequired(e)) {
+    return { kind: 'openAgreement', message: published ? PLAN_PUBLISHED_NOT_LINKED_AGREEMENT : PLAN_NOT_PUBLISHED_AGREEMENT };
+  }
+  return { kind: 'toast', message: errorText(e, 'Could not publish the plan') };
+}
+
+/** Service request quote form, after submit-quote failed. */
+export function quoteSubmitErrorAction(e: unknown): GateAction {
+  if (isCookAgreementRequired(e)) return { kind: 'openAgreement', message: QUOTE_AGREEMENT_REQUIRED };
+  return { kind: 'toast', message: errorText(e, 'Could not send quote') };
 }

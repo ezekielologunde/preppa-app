@@ -12,7 +12,8 @@ import { money } from '../../src/data/data';
 import { KField, KInput, MoneyInput, KSeg, KBtn } from '../(tabs)/my-hub';
 import { fetchMyKitchenMeals, fetchPlan, upsertPlan, setKitchenCapacity, fetchKitchenCapacity, type CookMeal } from '../../src/lib/subscriptions';
 import { fulfillPlanRequest } from '../../src/lib/services';
-import { isCookAgreementRequired } from '../../src/lib/cookAgreementGateLogic';
+import { isCookAgreementRequired, planPublishPreflight, planSubmitErrorAction } from '../../src/lib/cookAgreementGateLogic';
+import { fetchCookAgreementStatus } from '../../src/lib/cookAgreementGate';
 import { uploadPlanCover } from '../../src/lib/supabase';
 
 const GOALS = [{ key: '', label: 'None' }, { key: 'cut', label: 'Cut' }, { key: 'maintain', label: 'Maintain' }, { key: 'bulk', label: 'Bulk' }];
@@ -80,6 +81,8 @@ export default function CreatePlanFlow() {
   const [rotating, setRotating] = useState(false); // NEW: meals rotate weekly
   const [busy, setBusy] = useState(false);
   const saveInFlight = useRef(false);
+  // The plan this screen created, kept so a retry updates it instead of publishing a duplicate.
+  const createdPlan = useRef<{ id: string; published: boolean } | null>(null);
   const loadSequence = useRef(0);
   const mounted = useRef(true);
   const [savingDraft, setSavingDraft] = useState(false);
@@ -239,9 +242,12 @@ export default function CreatePlanFlow() {
     saveInFlight.current = true;
     setBusy(true);
     setSavingDraft(asDraft);
+    let published = editing ? existingStatus === 'active' : !!createdPlan.current?.published;
     try {
+      const blocked = await planPublishPreflight({ forRequest: !!forRequest, asDraft, loadStatus: fetchCookAgreementStatus });
+      if (blocked) { toast(blocked.message, 'info'); router.push('/hub/agreement'); return; }
       const pid = await upsertPlan({
-        planId: editing ? planId : undefined,
+        planId: editing ? planId : createdPlan.current?.id,
         name: name.trim(), description: desc.trim() || undefined,
         fulfillment: fulfillment as any, goal: goal || undefined, items: allWeekItems,
         coverUrl: cover || undefined, deliveryDays: days.length ? days : undefined,
@@ -263,6 +269,8 @@ export default function CreatePlanFlow() {
           ? { perMealCents, mealsPerDelivery: mpd, priceCents: perMealCents * mpd }
           : { priceCents }),
       });
+      if (!asDraft) published = true;
+      if (!editing && pid) createdPlan.current = { id: pid, published };
       // Capacity protects the kitchen from overselling. Do not report full success if it was not saved.
       try {
         await setKitchenCapacity(capacity.trim() ? optionalInt(capacity, 0, MAX_CAPACITY)! : null);
@@ -280,13 +288,10 @@ export default function CreatePlanFlow() {
       }
       if (asDraft) { toast('Draft saved', 'check', true); router.replace('/hub/plans'); return; }
       setDone(true);
-    } catch (e: any) {
-      if (isCookAgreementRequired(e)) {
-        toast('The plan was published. Accept the updated Cook Agreement, then link it from the request.', 'info');
-        router.push('/hub/agreement');
-        return;
-      }
-      toast(e?.message || 'Could not publish the plan', 'info');
+    } catch (e) {
+      const action = planSubmitErrorAction(e, published);
+      toast(action.message, 'info');
+      if (action.kind === 'openAgreement') router.push('/hub/agreement');
     } finally { saveInFlight.current = false; setBusy(false); }
   };
 

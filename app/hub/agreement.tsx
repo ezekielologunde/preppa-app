@@ -42,7 +42,7 @@ export default function CookAgreementScreen() {
     setBusy(true);
     try {
       await acceptCookAgreement(version);
-      toast('Thanks. Your listings are visible again.', 'check', true);
+      toast('Thanks. You’ve accepted the Cook Agreement.', 'check', true);
       if (router.canGoBack()) router.back();
       else router.replace('/my-hub');
     } catch (e) {
@@ -102,7 +102,7 @@ export default function CookAgreementScreen() {
   const review = mode === 'review';
   return (
     <Screen>
-      <TopBar title={TITLE} sub={review ? 'Accept to show your listings again' : 'You’ve accepted the current version'} />
+      <TopBar title={TITLE} sub={review ? 'Accept it to keep taking new orders' : 'You’ve accepted the current version'} />
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 16, paddingBottom: review ? 120 : 40, gap: 14 }}>
         {review ? (
           <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 14, borderRadius: radius.md, backgroundColor: c.primaryL, borderWidth: 1, borderColor: c.primary }}>

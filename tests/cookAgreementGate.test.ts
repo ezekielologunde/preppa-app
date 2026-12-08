@@ -10,8 +10,14 @@ import {
   decideAgreementStatus,
   isCookAgreementRequired,
   isMissingRpc,
+  planPublishPreflight,
+  planSubmitErrorAction,
+  quoteSubmitErrorAction,
   showAgreementBanner,
   versionToAccept,
+  PLAN_NOT_PUBLISHED_AGREEMENT,
+  PLAN_PUBLISHED_NOT_LINKED_AGREEMENT,
+  QUOTE_AGREEMENT_REQUIRED,
   type AgreementStatus,
 } from '../src/lib/cookAgreementGateLogic';
 
@@ -29,8 +35,9 @@ test('the app agreement matches the contract version and sha256', () => {
   );
 });
 
-test('banner copy is the agreed sentence', () => {
-  assert.equal(AGREEMENT_BANNER_TEXT, 'The Cook Agreement changed. Your listings are hidden until you accept.');
+test('banner copy is the agreed sentence, true before and after listings are hidden', () => {
+  assert.equal(AGREEMENT_BANNER_TEXT, 'The Cook Agreement changed. Accept it to keep taking new orders.');
+  assert.doesNotMatch(AGREEMENT_BANNER_TEXT, /hidden/);
 });
 
 // --- the app ships before the database change -------------------------------------------------
@@ -161,4 +168,65 @@ test('other errors do not open the agreement', () => {
   for (const e of [new Error('Could not submit your quote.'), null, undefined, 'cook_agreement_required', { message: 42 }]) {
     assert.equal(isCookAgreementRequired(e), false);
   }
+});
+
+// --- create-plan for a customer request -----------------------------------------------------------
+
+const refused = new Error('cook_agreement_required');
+const statuses: AgreementStatus[] = [
+  { kind: 'unavailable' },
+  { kind: 'noKitchen' },
+  { kind: 'error', message: 'x' },
+  { kind: 'accepted', kitchenId: KID, currentVersion: APP, appHasCurrentText: true },
+  required,
+];
+
+test('a plan for a request is not published while the agreement is unaccepted', async () => {
+  let loads = 0;
+  const action = await planPublishPreflight({ forRequest: true, asDraft: false, loadStatus: async () => { loads++; return required; } });
+  assert.deepEqual(action, { kind: 'openAgreement', message: PLAN_NOT_PUBLISHED_AGREEMENT });
+  assert.equal(loads, 1);
+  // The stale-text case still opens the screen, which then asks for a reload.
+  const stale: AgreementStatus = { kind: 'required', kitchenId: KID, currentVersion: '2027-01-final-1', appHasCurrentText: false };
+  assert.equal((await planPublishPreflight({ forRequest: true, asDraft: false, loadStatus: async () => stale }))?.kind, 'openAgreement');
+});
+
+test('any other status lets a plan for a request go to the server', async () => {
+  for (const status of statuses.filter((s) => s.kind !== 'required')) {
+    assert.equal(await planPublishPreflight({ forRequest: true, asDraft: false, loadStatus: async () => status }), null);
+  }
+});
+
+test('drafts and plans not tied to a request never load the status', async () => {
+  const loadStatus = async (): Promise<AgreementStatus> => { throw new Error('must not load'); };
+  assert.equal(await planPublishPreflight({ forRequest: false, asDraft: false, loadStatus }), null);
+  assert.equal(await planPublishPreflight({ forRequest: true, asDraft: true, loadStatus }), null);
+  assert.equal(await planPublishPreflight({ forRequest: false, asDraft: true, loadStatus }), null);
+});
+
+test('a refused plan link says whether the plan is already published', () => {
+  assert.deepEqual(planSubmitErrorAction(refused, true), { kind: 'openAgreement', message: PLAN_PUBLISHED_NOT_LINKED_AGREEMENT });
+  assert.deepEqual(planSubmitErrorAction(refused, false), { kind: 'openAgreement', message: PLAN_NOT_PUBLISHED_AGREEMENT });
+  assert.match(PLAN_PUBLISHED_NOT_LINKED_AGREEMENT, /published but isn’t linked/);
+  assert.match(PLAN_NOT_PUBLISHED_AGREEMENT, /wasn’t published/);
+});
+
+test('other plan errors only show their message', () => {
+  const linkFailed = new Error('The plan was published, but it could not be linked to the customer request. Try again from the request.');
+  assert.deepEqual(planSubmitErrorAction(linkFailed, true), { kind: 'toast', message: linkFailed.message });
+  for (const e of [null, undefined, new Error(''), { message: 42 }]) {
+    assert.deepEqual(planSubmitErrorAction(e, false), { kind: 'toast', message: 'Could not publish the plan' });
+  }
+});
+
+// --- service request quotes ------------------------------------------------------------------------
+
+test('a refused quote opens the agreement', () => {
+  assert.deepEqual(quoteSubmitErrorAction(refused), { kind: 'openAgreement', message: QUOTE_AGREEMENT_REQUIRED });
+  assert.deepEqual(quoteSubmitErrorAction(Object.assign(new Error('Refused'), { code: 'cook_agreement_required' })), { kind: 'openAgreement', message: QUOTE_AGREEMENT_REQUIRED });
+});
+
+test('other quote errors only show their message', () => {
+  assert.deepEqual(quoteSubmitErrorAction(new Error('This request is closed.')), { kind: 'toast', message: 'This request is closed.' });
+  assert.deepEqual(quoteSubmitErrorAction(undefined), { kind: 'toast', message: 'Could not send quote' });
 });
