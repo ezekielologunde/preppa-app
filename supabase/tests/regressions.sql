@@ -980,6 +980,7 @@ begin
 
   v_kitchen := public.request_prepper_application(
     p_kitchen_name => 'Direct Write Kitchen', p_food_handler_cert => 'TEST-123',
+    p_agreement_version => '2026-12-draft-3',
     p_address_line1 => '1 Test Street', p_address_city => 'Testville', p_address_region => 'AL',
     p_address_postal_code => '35000', p_address_country => 'US');
   reset role;
@@ -987,6 +988,415 @@ begin
   if (select verification_status::text from public.kitchens where id = v_kitchen) is distinct from 'pending' then
     raise exception 'REGRESSION: an application no longer creates a pending kitchen';
   end if;
+  perform pg_catalog.set_config('request.jwt.claims', '', true);
+end $$;
+
+-- Cook Agreement (20261209010000 record, 20261209020000 gate): a kitchen whose owner has not
+-- accepted the version in force takes no new money. Each gated path is refused and then allowed
+-- once the cook accepts; work already placed or charged keeps going; the rpcs refuse what the
+-- contract says. Three phases: nothing accepted, accepted, then a newer version is published.
+do $$
+declare
+  v_cook uuid := gen_random_uuid();
+  v_cust uuid := gen_random_uuid();
+  v_cust2 uuid := gen_random_uuid();
+  v_applicant uuid := gen_random_uuid();
+  v_current text;
+  v_k uuid; v_meal uuid; v_plan uuid; v_plan2 uuid; v_req uuid; v_req_plan uuid; v_quote uuid;
+  v_exp uuid; v_sess uuid; v_order uuid; v_sub uuid; v_sub2 uuid; v_box uuid; v_box2 uuid;
+  v_open uuid; v_open2 uuid; v_closed uuid; v_boxcycle uuid; v_boxcycle2 uuid; v_skipped uuid;
+  v_applied uuid; v_booking uuid; v_version text;
+  v_n int; v_rec record; v_json jsonb; v_tables text[];
+begin
+  -- contract and grants
+  v_current := public.current_cook_agreement_version();
+  if v_current is distinct from '2026-12-draft-3'
+     or (select text_sha256 from public.cook_agreement_versions where version = v_current)
+        is distinct from 'f22b27e7c0f4881ca9d500cc08e320b6e790f9bb7b1393f3264645e2061f68ef' then
+    raise exception 'REGRESSION: the current Cook Agreement version or its text hash drifted from src/lib/cookAgreement.ts';
+  end if;
+  if has_function_privilege('anon', 'public.my_cook_agreement_status()', 'execute')
+     or has_function_privilege('anon', 'public.accept_cook_agreement(text)', 'execute')
+     or not has_function_privilege('authenticated', 'public.my_cook_agreement_status()', 'execute')
+     or not has_function_privilege('authenticated', 'public.accept_cook_agreement(text)', 'execute') then
+    raise exception 'REGRESSION: the cook agreement rpcs are not authenticated-only';
+  end if;
+  if has_function_privilege('authenticated', 'public.has_current_cook_agreement(uuid)', 'execute')
+     or has_function_privilege('anon', 'public.has_current_cook_agreement(uuid)', 'execute')
+     or has_function_privilege('authenticated', 'public.require_cook_agreement_for_new_sale()', 'execute') then
+    raise exception 'REGRESSION: internal cook agreement helpers are exposed to clients';
+  end if;
+  if has_table_privilege('authenticated', 'public.cook_agreement_acceptances', 'insert, update, delete, truncate')
+     or has_table_privilege('service_role', 'public.cook_agreement_acceptances', 'insert, update, delete, truncate')
+     or has_table_privilege('anon', 'public.cook_agreement_acceptances', 'select')
+     or has_table_privilege('authenticated', 'public.cook_agreement_versions', 'insert, update, delete, truncate') then
+    raise exception 'REGRESSION: a client role can write the cook agreement record';
+  end if;
+  -- the gate sits only where a new sale starts: never on payouts, refunds, messages or bookings
+  select array_agg(c.relname::text order by c.relname) into v_tables
+  from pg_trigger t join pg_class c on c.oid = t.tgrelid
+  where t.tgfoid = 'public.require_cook_agreement_for_new_sale()'::regprocedure;
+  if v_tables is distinct from array['orders', 'quotes', 'service_requests', 'subscriptions'] then
+    raise exception 'REGRESSION: the cook agreement sale gate moved to other tables: %', v_tables;
+  end if;
+
+  -- fixtures: a verified, open kitchen with payouts, a live meal, two plans, an experience session,
+  -- two customers and an applicant with no kitchen
+  insert into auth.users (id, email, aud, role, raw_user_meta_data) values
+    (v_cook, 'agreement-cook@example.invalid', 'authenticated', 'authenticated', '{"display_name": "agreement cook"}'::jsonb),
+    (v_cust, 'agreement-customer@example.invalid', 'authenticated', 'authenticated', '{"display_name": "agreement customer"}'::jsonb),
+    (v_cust2, 'agreement-customer2@example.invalid', 'authenticated', 'authenticated', '{"display_name": "agreement customer two"}'::jsonb),
+    (v_applicant, 'agreement-applicant@example.invalid', 'authenticated', 'authenticated', '{"display_name": "agreement applicant"}'::jsonb);
+  insert into public.profiles (id, display_name) values
+    (v_cook, 'agreement cook'), (v_cust, 'agreement customer'), (v_cust2, 'agreement customer two'),
+    (v_applicant, 'agreement applicant')
+  on conflict (id) do nothing;
+  perform pg_catalog.set_config('app.privileged', 'on', true);
+  insert into public.kitchens (owner_id, name, slug, availability, verification_status)
+  values (v_cook, 'Agreement Kitchen', 'agreement-kitchen-' || substr(v_cook::text, 1, 8), 'open', 'verified')
+  returning id into v_k;
+  insert into public.stripe_accounts (kitchen_id, stripe_account_id, charges_enabled, payouts_enabled)
+  values (v_k, 'acct_agreement_' || substr(v_cook::text, 1, 8), true, true);
+  insert into public.meals (kitchen_id, name, slug, price_cents, status, ingredients, allergen_reviewed_at)
+  values (v_k, 'Agreement meal', 'agreement-meal', 1200, 'live', 'rice', now()) returning id into v_meal;
+  insert into public.plans (kitchen_id, name, price_cents, status, fulfillment)
+  values (v_k, 'Agreement plan', 5000, 'active', 'pickup') returning id into v_plan;
+  insert into public.plans (kitchen_id, name, price_cents, status, fulfillment)
+  values (v_k, 'Agreement plan two', 5000, 'active', 'pickup') returning id into v_plan2;
+  insert into public.plan_items (plan_id, meal_id, qty) values (v_plan, v_meal, 1), (v_plan2, v_meal, 1);
+  insert into public.experiences (kitchen_id, title, status, price_model, per_person_cents)
+  values (v_k, 'Agreement class', 'published', 'per_person', 3000) returning id into v_exp;
+  insert into public.experience_sessions (experience_id, kitchen_id, starts_at, capacity)
+  values (v_exp, v_k, now() + interval '7 days', 8) returning id into v_sess;
+  perform pg_catalog.set_config('app.privileged', '', true);
+  insert into public.service_requests (customer_id, category, event_date)
+  values (v_cust, 'private_dinner', current_date + 14) returning id into v_req;
+  insert into public.service_requests (customer_id, category, event_date)
+  values (v_cust, 'meal_plan', current_date + 14) returning id into v_req_plan;
+  -- a box is not refused at sign-up (it has no single kitchen); its cycles are gated below
+  insert into public.subscriptions (customer_id, kind, lifecycle, status, fulfillment, billing_anchor, next_cycle_date)
+  values (v_cust, 'box', 'active', 'active', 'pickup', current_date + 30, current_date + 30) returning id into v_box;
+  insert into public.subscriptions (customer_id, kind, lifecycle, status, fulfillment, billing_anchor, next_cycle_date)
+  values (v_cust2, 'box', 'active', 'active', 'pickup', current_date + 3, current_date + 3) returning id into v_box2;
+  insert into public.subscription_box_items (subscription_id, meal_id, kitchen_id, qty, unit_price_cents)
+  values (v_box, v_meal, v_k, 2, 1200), (v_box2, v_meal, v_k, 2, 1200);
+
+  -- ===== phase 1: the cook has accepted nothing (every existing cook right after the migration)
+  perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_cook, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into v_n from public.my_cook_agreement_status()
+  where kitchen_id = v_k and current_version = v_current and accepted = false;
+  reset role;
+  if v_n <> 1 then raise exception 'REGRESSION: my_cook_agreement_status() does not report the unaccepted kitchen'; end if;
+
+  if public.has_current_cook_agreement(v_k) or public.is_kitchen_orderable(v_k) then
+    raise exception 'REGRESSION: a kitchen without a current Cook Agreement acceptance is orderable';
+  end if;
+  perform pg_catalog.set_config('request.jwt.claims', '', true);
+  set local role anon;
+  select count(*) into v_n from public.meals where id = v_meal;
+  reset role;
+  if v_n <> 0 then raise exception 'REGRESSION: buyers see meals of a kitchen without a current Cook Agreement acceptance'; end if;
+
+  begin
+    insert into public.orders (customer_id, kitchen_id, method, pay_status, subtotal_cents, service_fee_cents, total_cents, idempotency_key)
+    values (v_cust, v_k, 'card', 'unpaid', 1000, 100, 1100, 'agreement-unpaid-1');
+    raise exception 'REGRESSION: a new unpaid order was created for a kitchen without a current Cook Agreement acceptance';
+  exception when sqlstate 'P0016' then
+    if sqlerrm !~ 'cook_agreement_required' then raise exception 'REGRESSION: order refusal lost its token: %', sqlerrm; end if;
+  end;
+  -- money already taken is always recorded (reconcile_paid_pi and reconcile_invoice insert paid orders)
+  insert into public.orders (customer_id, kitchen_id, status, method, pay_status, subtotal_cents, service_fee_cents, total_cents, idempotency_key)
+  values (v_cust, v_k, 'confirmed', 'card', 'paid', 1000, 100, 1100, 'agreement-paid-1');
+
+  begin
+    insert into public.quotes (request_id, kitchen_id, amount_cents, deposit_cents) values (v_req, v_k, 2000, 500);
+    raise exception 'REGRESSION: a new quote was created for a kitchen without a current Cook Agreement acceptance';
+  exception when sqlstate 'P0016' then
+    if sqlerrm !~ 'cook_agreement_required' then raise exception 'REGRESSION: quote refusal lost its token: %', sqlerrm; end if;
+  end;
+
+  begin
+    insert into public.subscriptions (customer_id, kitchen_id, plan_id, lifecycle, status, kind, fulfillment, billing_anchor, next_cycle_date)
+    values (v_cust, v_k, v_plan, 'active', 'active', 'weekly', 'pickup', current_date + 3, current_date + 3);
+    raise exception 'REGRESSION: a new plan subscription was created for a kitchen without a current Cook Agreement acceptance';
+  exception when sqlstate 'P0016' then
+    if sqlerrm !~ 'cook_agreement_required' then raise exception 'REGRESSION: subscription refusal lost its token: %', sqlerrm; end if;
+  end;
+
+  begin
+    update public.service_requests set fulfilled_plan_id = v_plan, status = 'accepted' where id = v_req_plan;
+    raise exception 'REGRESSION: a plan request was fulfilled by a kitchen without a current Cook Agreement acceptance';
+  exception when sqlstate 'P0016' then
+    if sqlerrm !~ 'cook_agreement_required' then raise exception 'REGRESSION: plan-request refusal lost its token: %', sqlerrm; end if;
+  end;
+
+  begin
+    perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_cust, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    perform public.create_experience_booking(v_exp, v_sess, 2);
+    raise exception 'REGRESSION: an experience was booked from a kitchen without a current Cook Agreement acceptance';
+  exception when others then
+    if sqlerrm !~ 'not taking bookings' then raise; end if;
+  end;
+
+  -- rpc refusals: no kitchen, an outdated or missing version; no direct writes
+  perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_applicant, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into v_n from public.my_cook_agreement_status();
+  reset role;
+  if v_n <> 0 then raise exception 'REGRESSION: my_cook_agreement_status() returns rows for a user with no kitchen'; end if;
+  begin
+    set local role authenticated;
+    perform public.accept_cook_agreement(v_current);
+    raise exception 'REGRESSION: accept_cook_agreement() accepted for a user with no kitchen';
+  exception when others then
+    if sqlerrm <> 'no_kitchen' then raise; end if;
+  end;
+  foreach v_version in array array['2026-07-v1', null] loop
+    begin
+      set local role authenticated;
+      v_applied := public.request_prepper_application(
+        p_kitchen_name => 'Agreement Applicant Kitchen', p_food_handler_cert => 'TEST-123',
+        p_agreement_version => v_version,
+        p_address_line1 => '1 Test Street', p_address_city => 'Testville', p_address_region => 'AL',
+        p_address_postal_code => '35000', p_address_country => 'US');
+      raise exception 'REGRESSION: an application with Cook Agreement version % was accepted', coalesce(v_version, 'NULL');
+    exception when others then
+      if sqlerrm <> 'agreement_version_outdated' then raise; end if;
+    end;
+  end loop;
+  set local role authenticated;
+  v_applied := public.request_prepper_application(
+    p_kitchen_name => 'Agreement Applicant Kitchen', p_food_handler_cert => 'TEST-123',
+    p_agreement_version => v_current,
+    p_address_line1 => '1 Test Street', p_address_city => 'Testville', p_address_region => 'AL',
+    p_address_postal_code => '35000', p_address_country => 'US');
+  select count(*) into v_n from public.my_cook_agreement_status()
+  where kitchen_id = v_applied and current_version = v_current and accepted;
+  reset role;
+  if v_n <> 1 or (select count(*) from public.cook_agreement_acceptances
+                  where kitchen_id = v_applied and user_id = v_applicant and version = v_current) <> 1 then
+    raise exception 'REGRESSION: an application no longer records the Cook Agreement acceptance';
+  end if;
+
+  perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_cook, 'role', 'authenticated')::text, true);
+  foreach v_version in array array['2026-07-v1', null] loop
+    begin
+      set local role authenticated;
+      perform public.accept_cook_agreement(v_version);
+      raise exception 'REGRESSION: accept_cook_agreement() took version %', coalesce(v_version, 'NULL');
+    exception when others then
+      if sqlerrm <> 'agreement_version_outdated' then raise; end if;
+    end;
+  end loop;
+  begin
+    set local role authenticated;
+    insert into public.cook_agreement_acceptances (kitchen_id, user_id, version) values (v_k, v_cook, v_current);
+    raise exception 'REGRESSION: a cook wrote their own Cook Agreement acceptance';
+  exception when insufficient_privilege then
+    null;
+  end;
+  reset role;
+  if public.has_current_cook_agreement(v_k) then
+    raise exception 'REGRESSION: a refused acceptance was recorded';
+  end if;
+
+  -- ===== phase 2: the cook accepts; every gated path opens
+  set local role authenticated;
+  perform public.accept_cook_agreement(v_current);
+  perform public.accept_cook_agreement(v_current);  -- a repeat is a no-op
+  select count(*) into v_n from public.cook_agreement_acceptances where kitchen_id = v_k;  -- owner reads own rows
+  reset role;
+  if v_n <> 1 or (select count(*) from public.audit_log where entity_id = v_k and action = 'cook_agreement_accepted') <> 1 then
+    raise exception 'REGRESSION: accept_cook_agreement() did not record exactly one acceptance and audit row';
+  end if;
+  perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_cust, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into v_n from public.cook_agreement_acceptances where kitchen_id = v_k;
+  reset role;
+  if v_n <> 0 then raise exception 'REGRESSION: another user can read a kitchen''s Cook Agreement acceptances'; end if;
+  begin
+    update public.cook_agreement_acceptances set accepted_at = accepted_at where kitchen_id = v_k;
+    raise exception 'REGRESSION: a Cook Agreement acceptance was changed';
+  exception when others then
+    if sqlerrm !~ 'append-only' then raise; end if;
+  end;
+
+  if not public.has_current_cook_agreement(v_k) or not public.is_kitchen_orderable(v_k) then
+    raise exception 'REGRESSION: accepting the current Cook Agreement did not make the kitchen orderable';
+  end if;
+  perform pg_catalog.set_config('request.jwt.claims', '', true);
+  set local role anon;
+  select count(*) into v_n from public.meals where id = v_meal;
+  reset role;
+  if v_n <> 1 then raise exception 'REGRESSION: an accepted kitchen''s live meal is hidden from buyers'; end if;
+
+  insert into public.orders (customer_id, kitchen_id, method, pay_status, subtotal_cents, service_fee_cents, total_cents, idempotency_key)
+  values (v_cust, v_k, 'card', 'unpaid', 1000, 100, 1100, 'agreement-unpaid-2') returning id into v_order;
+  insert into public.quotes (request_id, kitchen_id, amount_cents, deposit_cents) values (v_req, v_k, 2000, 500)
+  returning id into v_quote;
+  insert into public.subscriptions (customer_id, kitchen_id, plan_id, lifecycle, status, kind, fulfillment, billing_anchor, next_cycle_date)
+  values (v_cust, v_k, v_plan, 'active', 'active', 'weekly', 'pickup', current_date + 3, current_date + 3) returning id into v_sub;
+  insert into public.subscriptions (customer_id, kitchen_id, plan_id, lifecycle, status, kind, fulfillment, billing_anchor, next_cycle_date)
+  values (v_cust, v_k, v_plan2, 'active', 'active', 'weekly', 'pickup', current_date + 30, current_date + 30) returning id into v_sub2;
+  update public.service_requests set fulfilled_plan_id = v_plan, status = 'accepted' where id = v_req_plan;
+  perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_cust, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  v_json := public.create_experience_booking(v_exp, v_sess, 2);
+  reset role;
+  if v_json ->> 'bookingId' is null then raise exception 'REGRESSION: an accepted kitchen''s experience cannot be booked'; end if;
+
+  -- cycles opened while the cook was current: one past its selection deadline, one closed and
+  -- awaiting the charge worker, and a box cycle past its deadline
+  perform pg_catalog.set_config('app.system_write', 'on', true);
+  insert into public.subscription_cycles (subscription_id, kitchen_id, cycle_start, cycle_end, delivery_date, billing_date, selection_deadline, status)
+  values (v_sub2, v_k, current_date + 1, current_date + 7, current_date + 1, current_date, now() - interval '1 hour', 'selection_open')
+  returning id into v_open;
+  perform public.reserve_capacity(v_k, current_date + 1, 1, 'cycle', v_open);
+  insert into public.subscription_cycles (subscription_id, kitchen_id, cycle_start, cycle_end, delivery_date, billing_date, selection_deadline,
+                                          status, subtotal_cents, service_fee_cents, total_cents)
+  values (v_sub2, v_k, current_date - 6, current_date, current_date, current_date, now() - interval '2 days', 'selection_closed', 5000, 500, 5500)
+  returning id into v_closed;
+  insert into public.subscription_cycles (subscription_id, kitchen_id, cycle_start, cycle_end, delivery_date, billing_date, selection_deadline, status, is_box)
+  values (v_box, null, current_date + 1, current_date + 7, current_date + 1, current_date, now() - interval '1 hour', 'selection_open', true)
+  returning id into v_boxcycle;
+  insert into public.subscription_cycle_items (cycle_id, meal_id, qty, kitchen_id, unit_price_cents) values (v_boxcycle, v_meal, 2, v_k, 1200);
+
+  -- ===== phase 3: a newer version is published; the cook is no longer current
+  insert into public.cook_agreement_versions (version, text_sha256, effective_at)
+  values ('agreement-test-next', repeat('0', 64), now() - interval '1 second');
+  perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_cook, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into v_n from public.my_cook_agreement_status()
+  where kitchen_id = v_k and current_version = 'agreement-test-next' and not accepted;
+  begin
+    perform public.accept_cook_agreement(v_current);
+    raise exception 'REGRESSION: accept_cook_agreement() took a superseded version';
+  exception when others then
+    if sqlerrm <> 'agreement_version_outdated' then raise; end if;
+  end;
+  reset role;
+  if v_n <> 1 or public.is_kitchen_orderable(v_k) then
+    raise exception 'REGRESSION: a new Cook Agreement version did not require re-acceptance';
+  end if;
+
+  begin
+    update public.quotes set amount_cents = 2500 where id = v_quote;
+    raise exception 'REGRESSION: a quote was revised by a cook without a current Cook Agreement acceptance';
+  exception when sqlstate 'P0016' then
+    if sqlerrm !~ 'cook_agreement_required' then raise exception 'REGRESSION: quote revision refusal lost its token: %', sqlerrm; end if;
+  end;
+  update public.quotes set note = 'same price' where id = v_quote;  -- an unchanged quote is not a new sale
+  begin
+    perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_cust, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    perform * from public.accept_quote(v_quote);
+    raise exception 'REGRESSION: a quote was accepted from a cook without a current Cook Agreement acceptance';
+  exception when sqlstate 'P0016' then
+    if sqlerrm !~ 'cook_agreement_required' then raise exception 'REGRESSION: accept_quote refusal lost its token: %', sqlerrm; end if;
+  end;
+  reset role;
+  begin
+    insert into public.orders (customer_id, kitchen_id, method, pay_status, subtotal_cents, service_fee_cents, total_cents, idempotency_key)
+    values (v_cust, v_k, 'card', 'unpaid', 1000, 100, 1100, 'agreement-unpaid-3');
+    raise exception 'REGRESSION: a new order was created after the Cook Agreement changed';
+  exception when sqlstate 'P0016' then
+    null;
+  end;
+
+  -- renewals: a new plan cycle is skipped, a cycle past its deadline is skipped, box items from the
+  -- kitchen are dropped, and a cycle already closed for charging is left alone
+  perform public.advance_cycles();
+  select * into v_rec from public.subscription_cycles where subscription_id = v_sub and cycle_start = current_date + 3;
+  if v_rec.id is null or v_rec.status <> 'skipped' or v_rec.payment_status <> 'skipped' or v_rec.total_cents <> 0 then
+    raise exception 'REGRESSION: a renewal was opened for a cook without a current Cook Agreement acceptance (%)', v_rec.status;
+  end if;
+  v_skipped := v_rec.id;
+  if not exists (select 1 from public.subscription_events where cycle_id = v_skipped and event = 'cook_agreement_missing')
+     or not exists (select 1 from public.notifications where user_id = v_cust and kind = 'cycle_skipped')
+     or not exists (select 1 from public.notifications where user_id = v_cook and kind = 'cook_agreement_required') then
+    raise exception 'REGRESSION: a renewal skipped for the Cook Agreement did not tell the customer and the cook';
+  end if;
+  select * into v_rec from public.subscription_cycles where id = v_open;
+  if v_rec.status <> 'skipped' or v_rec.total_cents <> 0
+     or exists (select 1 from public.capacity_reservations where source = 'cycle' and source_id = v_open and not released) then
+    raise exception 'REGRESSION: a cycle past its deadline was closed for charging without a current Cook Agreement acceptance (%)', v_rec.status;
+  end if;
+  select * into v_rec from public.subscription_cycles where id = v_closed;
+  if v_rec.status <> 'selection_closed' or v_rec.total_cents <> 5500 or v_rec.payment_status <> 'pending' then
+    raise exception 'REGRESSION: a cycle already closed for charging was changed by the Cook Agreement gate';
+  end if;
+  if exists (select 1 from public.subscription_cycle_items where cycle_id = v_boxcycle)
+     or (select total_cents from public.subscription_cycles where id = v_boxcycle) <> 0 then
+    raise exception 'REGRESSION: a box cycle kept a kitchen without a current Cook Agreement acceptance at closeout';
+  end if;
+  select c.id into v_rec from public.subscription_cycles c where c.subscription_id = v_box2;
+  if v_rec.id is null or exists (select 1 from public.subscription_cycle_items where cycle_id = v_rec.id)
+     or not exists (select 1 from public.subscription_events where cycle_id = v_rec.id and event = 'box_kitchen_agreement_missing') then
+    raise exception 'REGRESSION: a new box cycle kept a kitchen without a current Cook Agreement acceptance';
+  end if;
+  perform public.promote_waitlisted_cycles(v_k, current_date + 3);
+  if (select status from public.subscription_cycles where id = v_skipped) <> 'skipped' then
+    raise exception 'REGRESSION: a skipped cycle was reopened for a kitchen without a current Cook Agreement acceptance';
+  end if;
+
+  -- never blocked while the cook is not current: cancelling, refunding and recording paid money
+  update public.orders set status = 'cancelled' where id = v_order;
+  update public.orders set pay_status = 'refunded' where idempotency_key = 'agreement-paid-1' and customer_id = v_cust;
+  insert into public.orders (customer_id, kitchen_id, status, method, pay_status, subtotal_cents, service_fee_cents, total_cents, idempotency_key)
+  values (v_cust, v_k, 'confirmed', 'card', 'paid', 1000, 100, 1100, 'agreement-paid-2');
+  update public.subscriptions set lifecycle = 'paused' where id = v_sub2;
+  update public.subscriptions set lifecycle = 'active' where id = v_sub2;
+
+  -- the cook accepts the new version: everything reopens
+  perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_cook, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.accept_cook_agreement('agreement-test-next');
+  reset role;
+  update public.quotes set amount_cents = 2500 where id = v_quote;
+  insert into public.subscription_cycles (subscription_id, kitchen_id, cycle_start, cycle_end, delivery_date, billing_date, selection_deadline, status)
+  values (v_sub2, v_k, current_date + 2, current_date + 8, current_date + 2, current_date, now() - interval '1 hour', 'selection_open')
+  returning id into v_open2;
+  insert into public.subscription_cycles (subscription_id, kitchen_id, cycle_start, cycle_end, delivery_date, billing_date, selection_deadline, status, is_box)
+  values (v_box, null, current_date + 2, current_date + 8, current_date + 2, current_date, now() - interval '1 hour', 'selection_open', true)
+  returning id into v_boxcycle2;
+  insert into public.subscription_cycle_items (cycle_id, meal_id, qty, kitchen_id, unit_price_cents) values (v_boxcycle2, v_meal, 2, v_k, 1200);
+  perform public.advance_cycles();
+  if not exists (select 1 from public.subscription_cycles where subscription_id = v_sub and cycle_start = current_date + 10 and status = 'selection_open') then
+    raise exception 'REGRESSION: renewals did not resume after the cook accepted the Cook Agreement';
+  end if;
+  if (select status from public.subscription_cycles where id = v_open2) <> 'selection_closed'
+     or (select total_cents from public.subscription_cycles where id = v_open2) <> 5500 then
+    raise exception 'REGRESSION: an accepted cook''s cycle was not closed for charging';
+  end if;
+  if (select status from public.subscription_cycles where id = v_boxcycle2) <> 'selection_closed'
+     or not exists (select 1 from public.subscription_cycle_items where cycle_id = v_boxcycle2 and kitchen_id = v_k) then
+    raise exception 'REGRESSION: an accepted cook''s box items were dropped';
+  end if;
+  perform public.promote_waitlisted_cycles(v_k, current_date + 3);
+  if (select status from public.subscription_cycles where id = v_skipped) <> 'selection_open' then
+    raise exception 'REGRESSION: a skipped cycle was not reopened after the cook accepted';
+  end if;
+
+  perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_cust, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select * into v_rec from public.accept_quote(v_quote);
+  reset role;
+  if v_rec.booking_id is null or v_rec.reused then raise exception 'REGRESSION: an accepted cook''s quote cannot be accepted'; end if;
+  v_booking := v_rec.booking_id;
+
+  -- a booking already placed stays recoverable after yet another version, and can be cancelled
+  insert into public.cook_agreement_versions (version, text_sha256, effective_at)
+  values ('agreement-test-later', repeat('1', 64), now() - interval '500 milliseconds');
+  set local role authenticated;
+  select * into v_rec from public.accept_quote(v_quote);
+  reset role;
+  if v_rec.booking_id is distinct from v_booking or not v_rec.reused then
+    raise exception 'REGRESSION: an existing booking could not be recovered after the Cook Agreement changed';
+  end if;
+  update public.bookings set status = 'cancelled' where id = v_booking;
+  update public.quotes set status = 'withdrawn' where id = v_quote;
   perform pg_catalog.set_config('request.jwt.claims', '', true);
 end $$;
 

@@ -2,11 +2,15 @@
 project: Preppa
 type: changelog
 status: active
-last_updated: 2026-12-07
+last_updated: 2026-12-09
 tags: [project/preppa, type/changelog]
 ---
 
 # Changelog
+
+## Cook Agreement acceptance record and sale gate (2026-12-09)
+
+`20261209010000_cook_agreement_record.sql` adds `cook_agreement_versions` (version, sha256 of the exact `COOK_AGREEMENT` text, effective_at; seeded with `2026-12-draft-3`, rows added only by migration) and the append-only `cook_agreement_acceptances` (owner reads, no client role writes). New: `has_current_cook_agreement(kitchen_id)`, `my_cook_agreement_status()` and `accept_cook_agreement(p_version)` (authenticated only; raises `no_kitchen` or `agreement_version_outdated`). `request_prepper_application` now refuses any version but the current one and records the acceptance. `20261209020000_cook_agreement_gate.sql` stops new money for a kitchen without a current acceptance: `is_kitchen_orderable` (meals hidden, plan/box/experience sales refused), BEFORE triggers on unpaid `orders` inserts, pending `quotes` that are new or change price, plan `subscriptions` inserts and `service_requests.fulfilled_plan_id`, a check in `accept_quote`, and `advance_cycles` (new and closing cycles skipped or box items dropped, customer and cook notified). Paid orders, closed or charged cycles, existing bookings, refunds, cancellations, payouts and messages are untouched. Refusals carry `cook_agreement_required` (SQLSTATE P0016); `submit-quote` and `fulfill-plan-request` pass it to the app. Existing cooks have no acceptance rows, so they are blocked until they accept. Pinned by `supabase/tests/regressions.sql`. Not applied anywhere yet. See [[Database]], [[Payments]].
 
 ## App palette back to the website's orange and cream (2026-12-07)
 
