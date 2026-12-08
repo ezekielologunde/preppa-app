@@ -20,6 +20,7 @@ function requireEnv(name: string): string {
 function admin() {
   return createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
 }
+const COOK_AGREEMENT_REQUIRED = 'cook_agreement_required';
 const input = z.object({ requestId: z.string().uuid(), planId: z.string().uuid() });
 
 Deno.serve(async (req) => {
@@ -46,7 +47,15 @@ Deno.serve(async (req) => {
     if (reqRow.category !== 'meal_plan') return json(400, { error: 'Not a meal-plan request.' });
     if (['cancelled', 'expired'].includes(reqRow.status)) return json(409, { error: 'This request is closed.' });
 
-    await db.from('service_requests').update({ fulfilled_plan_id: planId, status: 'accepted' }).eq('id', requestId);
+    // service_requests_require_cook_agreement (20261209020000) refuses the link until the cook accepts
+    // the current Cook Agreement. Check the error so the customer is not told a plan is ready.
+    const { error: updErr } = await db.from('service_requests').update({ fulfilled_plan_id: planId, status: 'accepted' }).eq('id', requestId);
+    if (updErr) {
+      if (String((updErr as any).message ?? '').includes(COOK_AGREEMENT_REQUIRED)) {
+        return json(409, { error: `${COOK_AGREEMENT_REQUIRED}: accept the updated Cook Agreement in My Hub to link a plan.`, code: COOK_AGREEMENT_REQUIRED });
+      }
+      throw updErr;
+    }
     try {
       await db.rpc('notify', {
         p_user: reqRow.customer_id, p_kind: 'plan_ready', p_title: 'Your meal plan is ready',

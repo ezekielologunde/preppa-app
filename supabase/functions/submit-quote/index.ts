@@ -22,6 +22,8 @@ function admin() {
   return createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
 }
 
+const COOK_AGREEMENT_REQUIRED = 'cook_agreement_required';
+
 const input = z.object({
   requestId: z.string().uuid(),
   amountCents: z.number().int().min(100).max(100000000),
@@ -61,7 +63,16 @@ Deno.serve(async (req) => {
       request_id: requestId, kitchen_id: kitchenId, amount_cents: amountCents, deposit_cents: depositCents,
       note: note ?? null, status: 'pending',
     }, { onConflict: 'request_id,kitchen_id' }).select('id').single();
-    if (qErr) throw qErr;
+    if (qErr) {
+      // quotes_require_cook_agreement (20261209020000) refuses every send until the cook accepts the
+      // current Cook Agreement: this upsert runs the BEFORE INSERT trigger even when the quote exists,
+      // so re-sending an unchanged pending quote is refused too. Pass the token through so the app can
+      // open that screen.
+      if (String((qErr as any).message ?? '').includes(COOK_AGREEMENT_REQUIRED)) {
+        return json(409, { error: `${COOK_AGREEMENT_REQUIRED}: accept the updated Cook Agreement in My Hub to send quotes.`, code: COOK_AGREEMENT_REQUIRED });
+      }
+      throw qErr;
+    }
 
     await db.from('service_requests').update({ status: 'quoted' }).eq('id', requestId).eq('status', 'open');
     try { await db.rpc('notify', { p_user: (reqRow as any).customer_id, p_kind: 'quote', p_title: 'New quote on your request', p_body: 'A prepper sent you a quote. Review and book.' }); } catch (_e) { /* best-effort */ }

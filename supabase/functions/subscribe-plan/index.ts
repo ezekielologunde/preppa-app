@@ -116,6 +116,18 @@ const stripe = new Stripe(requireEnv('STRIPE_SECRET_KEY'), {
 function admin() {
   return createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
 }
+// The orderable test without the Cook Agreement (verified, open, payouts enabled). Before
+// 20261209020000_cook_agreement_gate.sql is applied the rpc does not exist (PostgREST PGRST202) and
+// is_kitchen_orderable is that same test, so fall back to it rather than refuse every signup.
+async function isOrderableIgnoringAgreement(db: any, kid: string): Promise<boolean> {
+  const { data, error } = await db.rpc('is_kitchen_orderable_ignoring_agreement', { kid });
+  if ((error as any)?.code === 'PGRST202') {
+    const { data: before } = await db.rpc('is_kitchen_orderable', { kid });
+    return before === true;
+  }
+  return data === true;
+}
+
 async function getOrCreateCustomer(db: any, uid: string, email: string | null): Promise<string> {
   const { data: prof } = await db.from('profiles').select('stripe_customer_id').eq('id', uid).maybeSingle();
   if (prof?.stripe_customer_id) return prof.stripe_customer_id as string;
@@ -214,8 +226,9 @@ Deno.serve(async (req) => {
     // Scope note: this blocks NEW signups only -- whether an in-progress subscriber's cycles
     // should also pause when their kitchen goes on vacation mid-subscription is a separate
     // product decision, not changed here.
-    const { data: orderable } = await db.rpc('is_kitchen_orderable', { kid: plan.kitchen_id });
-    if (!orderable) return json(409, { error: 'This kitchen is not taking new plan subscribers right now.' });
+    // The Cook Agreement part of is_kitchen_orderable (20261209020000) is checked after the duplicate
+    // lookup below, so a retry still gets back the subscription it already created.
+    if (!(await isOrderableIgnoringAgreement(db, plan.kitchen_id))) return json(409, { error: 'This kitchen is not taking new plan subscribers right now.' });
 
     // one active subscription per plan
     const { data: dupe } = await db.from('subscriptions').select('id, lifecycle, billing_anchor')
@@ -225,6 +238,10 @@ Deno.serve(async (req) => {
       return json(200, await subscriptionResponse(db, dupe.id, dupe.billing_anchor, true));
     }
     if (dupe) return json(409, { error: "You're already subscribed to this plan. Manage it from My Plans.", code: 'already_subscribed' });
+
+    // A new subscription needs the full test, including the cook's current Cook Agreement acceptance.
+    const { data: orderable } = await db.rpc('is_kitchen_orderable', { kid: plan.kitchen_id });
+    if (!orderable) return json(409, { error: 'This kitchen is not taking new plan subscribers right now.' });
 
     // require a saved card (charged later, per cycle)
     const stripeCustomerId = await getOrCreateCustomer(db, uid, email);

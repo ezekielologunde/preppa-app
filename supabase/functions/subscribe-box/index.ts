@@ -113,6 +113,18 @@ const stripe = new Stripe(requireEnv('STRIPE_SECRET_KEY'), { apiVersion: '2024-0
 function admin() {
   return createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
 }
+// The orderable test without the Cook Agreement (verified, open, payouts enabled). Before
+// 20261209020000_cook_agreement_gate.sql is applied the rpc does not exist (PostgREST PGRST202) and
+// is_kitchen_orderable is that same test, so fall back to it rather than refuse every signup.
+async function isOrderableIgnoringAgreement(db: any, kid: string): Promise<boolean> {
+  const { data, error } = await db.rpc('is_kitchen_orderable_ignoring_agreement', { kid });
+  if ((error as any)?.code === 'PGRST202') {
+    const { data: before } = await db.rpc('is_kitchen_orderable', { kid });
+    return before === true;
+  }
+  return data === true;
+}
+
 async function getOrCreateCustomer(db: any, uid: string, email: string | null): Promise<string> {
   const { data: prof } = await db.from('profiles').select('stripe_customer_id').eq('id', uid).maybeSingle();
   if (prof?.stripe_customer_id) return prof.stripe_customer_id as string;
@@ -197,10 +209,11 @@ Deno.serve(async (req) => {
     // Vacation mode (audit High finding): meal.status='live' doesn't imply the kitchen is
     // currently orderable -- a paused kitchen's meals can stay flagged 'live'. Check each
     // distinct kitchen in the box explicitly (single-order checkout already does this).
+    // The Cook Agreement part of is_kitchen_orderable (20261209020000) is checked after the existing-box
+    // lookup below, so a retry still gets back the box it already created.
     const kitchenIds = [...new Set((meals as any[]).map((m) => m.kitchen_id))];
     for (const kid of kitchenIds) {
-      const { data: orderable } = await db.rpc('is_kitchen_orderable', { kid });
-      if (!orderable) return json(409, { error: 'A kitchen in your box is not taking orders right now.' });
+      if (!(await isOrderableIgnoringAgreement(db, kid))) return json(409, { error: 'A kitchen in your box is not taking orders right now.' });
     }
     // can't include your own kitchen's meals (you'd be paying yourself)
     const { data: myKitchen } = await db.from('kitchens').select('id').eq('owner_id', uid);
@@ -214,6 +227,13 @@ Deno.serve(async (req) => {
       .eq('customer_id', uid).eq('kind', 'box').not('lifecycle', 'in', '(cancelled,completed)').maybeSingle();
     if (existingBox?.lifecycle === 'active') return json(200, await existingBoxResponse(db, existingBox.id, existingBox.billing_anchor));
     if (existingBox) return json(409, { error: 'You already have a box that needs attention. Manage it from My Plans.' });
+
+    // A new box needs the full test for every kitchen in it, including the cook's current Cook
+    // Agreement acceptance, before any Stripe call.
+    for (const kid of kitchenIds) {
+      const { data: orderable } = await db.rpc('is_kitchen_orderable', { kid });
+      if (!orderable) return json(409, { error: 'A kitchen in your box is not taking orders right now.' });
+    }
 
     const stripeCustomerId = await getOrCreateCustomer(db, uid, email);
     let pmId = inp.paymentMethodId;

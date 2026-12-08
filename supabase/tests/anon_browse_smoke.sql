@@ -8,7 +8,8 @@
 --
 -- Everything happens inside one transaction that always rolls back, so nothing here persists:
 -- * one throwaway auth user (handle_new_user makes the profile; inserted here if that trigger is
---   absent) who owns one verified, open kitchen with payouts enabled, so its live meal is orderable;
+--   absent) who owns one verified, open kitchen with payouts enabled and a current Cook Agreement
+--   acceptance (20261209020000), so its live meal is orderable;
 -- * one live meal, one active plan and one archived plan (each with one plan item), one published
 --   post, and one published experience with one open future session, all on that kitchen;
 -- * two throwaway customers, each with one draft subscription to the active plan and one
@@ -84,6 +85,8 @@ begin
 
   insert into public.stripe_accounts (kitchen_id, stripe_account_id, charges_enabled, payouts_enabled)
   values (v_kitchen, 'acct_smoke_s12_' || pg_catalog.substr(v_owner::text, 1, 8), true, true);
+  insert into public.cook_agreement_acceptances (kitchen_id, user_id, version)
+  values (v_kitchen, v_owner, public.current_cook_agreement_version());
 
   insert into public.meals (kitchen_id, name, slug, price_cents, status, ingredients, allergen_reviewed_at)
   values (v_kitchen, 'S12 smoke meal', 'smoke-s12-meal', 1200, 'live', 'rice', pg_catalog.now())

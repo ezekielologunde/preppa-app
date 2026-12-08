@@ -392,6 +392,8 @@ Deno.serve(async (req) => {
       .select('id').single();
     if (oErr) {
       if ((oErr as any).code === '23505') return json(409, { error: 'Duplicate order; please retry.' });
+      // orders_require_cook_agreement refuses a new order until the cook accepts the current Cook Agreement (20261209020000).
+      if ((oErr as any).code === 'P0016') return json(409, { error: "This kitchen can't take new orders right now.", code: 'cook_agreement_required' });
       throw oErr;
     }
 

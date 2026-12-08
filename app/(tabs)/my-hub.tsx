@@ -12,6 +12,7 @@ import { getMyKitchen, refreshConnectStatus, startConnectOnboarding } from '../.
 import { FLAGS } from '../../src/config/flags';
 import { connectReturnAction, myHubDecision } from '../../src/lib/accountGate';
 import { requestSignIn } from '../../src/lib/authRequest';
+import { CookAgreementBanner } from '../../src/components/CookAgreementBanner';
 
 export type Tone = 'ic-amber' | 'ic-green' | 'ic-purple' | 'ic-blue' | 'ic-ink' | 'ic-red';
 export function well(c: Palette, t: Tone): [string, string] {
@@ -541,6 +542,7 @@ export default function MyHub() {
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <HubHeader name={name || firstName || 'Your kitchen'} showBell below={<KSeg options={[{ key: 'focus', label: 'Focus' }, { key: 'brief', label: 'Dashboard' }]} value={dir} onChange={(k) => setDir(k as 'focus' | 'brief')} />} />
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 40, maxWidth: 1040, alignSelf: 'center', width: '100%' }}>
+        <CookAgreementBanner />
         <BalanceStrip summary={summary} />
         {summaryError ? (
           <View style={{ marginHorizontal: 20, marginTop: 10, padding: 12, borderRadius: radius.md, backgroundColor: c.redL, borderWidth: 1, borderColor: c.red }}>
