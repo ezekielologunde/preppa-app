@@ -2,11 +2,15 @@
 project: Preppa
 type: changelog
 status: active
-last_updated: 2026-12-07
+last_updated: 2026-12-08
 tags: [project/preppa, type/changelog]
 ---
 
 # Changelog
+
+## Cook Agreement re-acceptance: app screen and My Hub banner (2026-12-08)
+
+App half of the Cook Agreement re-acceptance design. `src/lib/cookAgreementGate.ts` wraps `my_cook_agreement_status()` and `accept_cook_agreement(p_version)`; the decisions are pure in `src/lib/cookAgreementGateLogic.ts`. My Hub shows "The Cook Agreement changed. Your listings are hidden until you accept." only when the cook has a kitchen that has not accepted the current version; loading, errors and a database without the RPC show nothing, so this build is safe to ship before the migration. The new `/hub/agreement` screen shows what changed (allergens disclosed when a dish is listed), the full `COOK_AGREEMENT` text, a checkbox and Accept. Accept sends this build's `COOK_AGREEMENT_VERSION` only when it equals the server's current version; otherwise the screen asks the cook to reload instead of showing the older text. A quote (`submit-quote`) or plan link (`fulfill-plan-request`) refused with `cook_agreement_required` opens the screen. Pinned by `tests/cookAgreementGate.test.ts`, which also pins the agreement text's sha256 shared with the database half. The database change is separate and not applied. Not deployed.
 
 ## App palette back to the website's orange and cream (2026-12-07)
 

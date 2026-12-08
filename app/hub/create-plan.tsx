@@ -12,6 +12,7 @@ import { money } from '../../src/data/data';
 import { KField, KInput, MoneyInput, KSeg, KBtn } from '../(tabs)/my-hub';
 import { fetchMyKitchenMeals, fetchPlan, upsertPlan, setKitchenCapacity, fetchKitchenCapacity, type CookMeal } from '../../src/lib/subscriptions';
 import { fulfillPlanRequest } from '../../src/lib/services';
+import { isCookAgreementRequired } from '../../src/lib/cookAgreementGateLogic';
 import { uploadPlanCover } from '../../src/lib/supabase';
 
 const GOALS = [{ key: '', label: 'None' }, { key: 'cut', label: 'Cut' }, { key: 'maintain', label: 'Maintain' }, { key: 'bulk', label: 'Bulk' }];
@@ -272,13 +273,19 @@ export default function CreatePlanFlow() {
       if (!asDraft && forRequest && pid) {
         try {
           await fulfillPlanRequest(forRequest, pid);
-        } catch {
+        } catch (e) {
+          if (isCookAgreementRequired(e)) throw e;
           throw new Error('The plan was published, but it could not be linked to the customer request. Try again from the request.');
         }
       }
       if (asDraft) { toast('Draft saved', 'check', true); router.replace('/hub/plans'); return; }
       setDone(true);
     } catch (e: any) {
+      if (isCookAgreementRequired(e)) {
+        toast('The plan was published. Accept the updated Cook Agreement, then link it from the request.', 'info');
+        router.push('/hub/agreement');
+        return;
+      }
       toast(e?.message || 'Could not publish the plan', 'info');
     } finally { saveInFlight.current = false; setBusy(false); }
   };
