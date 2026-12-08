@@ -1004,8 +1004,9 @@ declare
   v_current text;
   v_k uuid; v_meal uuid; v_plan uuid; v_plan2 uuid; v_req uuid; v_req_plan uuid; v_quote uuid;
   v_exp uuid; v_sess uuid; v_order uuid; v_sub uuid; v_sub2 uuid; v_box uuid; v_box2 uuid;
-  v_open uuid; v_open2 uuid; v_closed uuid; v_boxcycle uuid; v_boxcycle2 uuid; v_skipped uuid;
+  v_open uuid; v_open2 uuid; v_closed uuid; v_boxcycle uuid;
   v_applied uuid; v_booking uuid; v_version text;
+  v_early uuid; v_box2cycle uuid; v_waitlisted uuid; v_exp_booking uuid;
   v_n int; v_rec record; v_json jsonb; v_tables text[];
 begin
   -- contract and grants
@@ -1023,8 +1024,14 @@ begin
   end if;
   if has_function_privilege('authenticated', 'public.has_current_cook_agreement(uuid)', 'execute')
      or has_function_privilege('anon', 'public.has_current_cook_agreement(uuid)', 'execute')
-     or has_function_privilege('authenticated', 'public.require_cook_agreement_for_new_sale()', 'execute') then
+     or has_function_privilege('authenticated', 'public.require_cook_agreement_for_new_sale()', 'execute')
+     or has_function_privilege('authenticated', 'public.is_kitchen_orderable_ignoring_agreement(uuid)', 'execute')
+     or has_function_privilege('anon', 'public.is_kitchen_orderable_ignoring_agreement(uuid)', 'execute') then
     raise exception 'REGRESSION: internal cook agreement helpers are exposed to clients';
+  end if;
+  -- subscribe-plan (service role) checks it before returning an existing subscription
+  if not has_function_privilege('service_role', 'public.is_kitchen_orderable_ignoring_agreement(uuid)', 'execute') then
+    raise exception 'REGRESSION: subscribe-plan cannot run is_kitchen_orderable_ignoring_agreement()';
   end if;
   if has_table_privilege('authenticated', 'public.cook_agreement_acceptances', 'insert, update, delete, truncate')
      or has_table_privilege('service_role', 'public.cook_agreement_acceptances', 'insert, update, delete, truncate')
@@ -1091,6 +1098,9 @@ begin
 
   if public.has_current_cook_agreement(v_k) or public.is_kitchen_orderable(v_k) then
     raise exception 'REGRESSION: a kitchen without a current Cook Agreement acceptance is orderable';
+  end if;
+  if not public.is_kitchen_orderable_ignoring_agreement(v_k) then
+    raise exception 'REGRESSION: is_kitchen_orderable_ignoring_agreement() depends on the Cook Agreement';
   end if;
   perform pg_catalog.set_config('request.jwt.claims', '', true);
   set local role anon;
@@ -1246,9 +1256,11 @@ begin
   v_json := public.create_experience_booking(v_exp, v_sess, 2);
   reset role;
   if v_json ->> 'bookingId' is null then raise exception 'REGRESSION: an accepted kitchen''s experience cannot be booked'; end if;
+  v_exp_booking := (v_json ->> 'bookingId')::uuid;
 
   -- cycles opened while the cook was current: one past its selection deadline, one closed and
-  -- awaiting the charge worker, and a box cycle past its deadline
+  -- awaiting the charge worker, a box cycle past its deadline holding capacity, and a plan cycle
+  -- skipped for capacity (waitlisted)
   perform pg_catalog.set_config('app.system_write', 'on', true);
   insert into public.subscription_cycles (subscription_id, kitchen_id, cycle_start, cycle_end, delivery_date, billing_date, selection_deadline, status)
   values (v_sub2, v_k, current_date + 1, current_date + 7, current_date + 1, current_date, now() - interval '1 hour', 'selection_open')
@@ -1262,6 +1274,12 @@ begin
   values (v_box, null, current_date + 1, current_date + 7, current_date + 1, current_date, now() - interval '1 hour', 'selection_open', true)
   returning id into v_boxcycle;
   insert into public.subscription_cycle_items (cycle_id, meal_id, qty, kitchen_id, unit_price_cents) values (v_boxcycle, v_meal, 2, v_k, 1200);
+  perform public.reserve_capacity(v_k, current_date + 1, 2, 'cycle', v_boxcycle);
+  insert into public.subscription_cycles (subscription_id, kitchen_id, cycle_start, cycle_end, delivery_date, billing_date, selection_deadline,
+                                          status, skipped, payment_status, total_cents)
+  values (v_sub2, v_k, current_date + 4, current_date + 10, current_date + 4, current_date + 2, now() + interval '2 days',
+          'skipped', true, 'skipped', 0)
+  returning id into v_waitlisted;
 
   -- ===== phase 3: a newer version is published; the cook is no longer current
   insert into public.cook_agreement_versions (version, text_sha256, effective_at)
@@ -1287,7 +1305,57 @@ begin
   exception when sqlstate 'P0016' then
     if sqlerrm !~ 'cook_agreement_required' then raise exception 'REGRESSION: quote revision refusal lost its token: %', sqlerrm; end if;
   end;
-  update public.quotes set note = 'same price' where id = v_quote;  -- an unchanged quote is not a new sale
+  update public.quotes set note = 'same price' where id = v_quote;  -- a plain update that keeps the price passes
+  -- submit-quote upserts; the upsert runs the BEFORE INSERT trigger, so re-sending the same pending
+  -- quote is refused as well (intended: every send from submit-quote needs a current acceptance)
+  begin
+    insert into public.quotes (request_id, kitchen_id, amount_cents, deposit_cents, note, status)
+    values (v_req, v_k, 2000, 500, 'same price', 'pending')
+    on conflict (request_id, kitchen_id) do update
+      set amount_cents = excluded.amount_cents, deposit_cents = excluded.deposit_cents, note = excluded.note, status = excluded.status;
+    raise exception 'REGRESSION: submit-quote''s upsert re-sent a quote for a cook without a current Cook Agreement acceptance';
+  exception when sqlstate 'P0016' then
+    if sqlerrm !~ 'cook_agreement_required' then raise exception 'REGRESSION: quote re-send refusal lost its token: %', sqlerrm; end if;
+  end;
+
+  -- a retry of the customer's existing experience booking gets it back; a new booking is refused
+  perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_cust, 'role', 'authenticated')::text, true);
+  begin
+    set local role authenticated;
+    v_json := public.create_experience_booking(v_exp, v_sess, 2);
+    reset role;
+  exception when others then
+    raise exception 'REGRESSION: a retry of an existing experience booking was refused after the Cook Agreement changed: %', sqlerrm;
+  end;
+  if (v_json ->> 'bookingId')::uuid is distinct from v_exp_booking or not coalesce((v_json ->> 'deduped')::boolean, false) then
+    raise exception 'REGRESSION: a retry did not get back the existing experience booking (%)', v_json;
+  end if;
+  begin
+    perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_cust2, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    perform public.create_experience_booking(v_exp, v_sess, 2);
+    raise exception 'REGRESSION: a new experience booking was made after the Cook Agreement changed';
+  exception when others then
+    if sqlerrm !~ 'not taking bookings' then raise; end if;
+  end;
+  reset role;
+  -- the reuse path still requires the other orderable conditions, as before
+  perform pg_catalog.set_config('app.privileged', 'on', true);
+  update public.kitchens set availability = 'paused' where id = v_k;
+  perform pg_catalog.set_config('app.privileged', '', true);
+  begin
+    perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_cust, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    perform public.create_experience_booking(v_exp, v_sess, 2);
+    raise exception 'REGRESSION: a paused kitchen''s experience booking was returned';
+  exception when others then
+    if sqlerrm !~ 'not taking bookings' then raise; end if;
+  end;
+  reset role;
+  perform pg_catalog.set_config('app.privileged', 'on', true);
+  update public.kitchens set availability = 'open' where id = v_k;
+  perform pg_catalog.set_config('app.privileged', '', true);
+
   begin
     perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_cust, 'role', 'authenticated')::text, true);
     set local role authenticated;
@@ -1305,39 +1373,52 @@ begin
     null;
   end;
 
-  -- renewals: a new plan cycle is skipped, a cycle past its deadline is skipped, box items from the
-  -- kitchen are dropped, and a cycle already closed for charging is left alone
+  -- renewals: a cycle opening now stays open with its items (the cook can still accept before its
+  -- selection deadline) and only the cook is told; at the deadline a plan cycle is skipped, a box
+  -- drops the kitchen's items and capacity and is skipped once empty; a cycle already closed for
+  -- charging is left alone
   perform public.advance_cycles();
   select * into v_rec from public.subscription_cycles where subscription_id = v_sub and cycle_start = current_date + 3;
-  if v_rec.id is null or v_rec.status <> 'skipped' or v_rec.payment_status <> 'skipped' or v_rec.total_cents <> 0 then
-    raise exception 'REGRESSION: a renewal was opened for a cook without a current Cook Agreement acceptance (%)', v_rec.status;
+  if v_rec.id is null or v_rec.status <> 'selection_open' or v_rec.skipped then
+    raise exception 'REGRESSION: a renewal was skipped before its selection deadline for the Cook Agreement (%)', v_rec.status;
   end if;
-  v_skipped := v_rec.id;
-  if not exists (select 1 from public.subscription_events where cycle_id = v_skipped and event = 'cook_agreement_missing')
-     or not exists (select 1 from public.notifications where user_id = v_cust and kind = 'cycle_skipped')
-     or not exists (select 1 from public.notifications where user_id = v_cook and kind = 'cook_agreement_required') then
-    raise exception 'REGRESSION: a renewal skipped for the Cook Agreement did not tell the customer and the cook';
+  v_early := v_rec.id;
+  select c.id into v_box2cycle from public.subscription_cycles c where c.subscription_id = v_box2;
+  if v_box2cycle is null or (select status from public.subscription_cycles where id = v_box2cycle) <> 'selection_open'
+     or not exists (select 1 from public.subscription_cycle_items where cycle_id = v_box2cycle and kitchen_id = v_k) then
+    raise exception 'REGRESSION: a new box cycle dropped a kitchen before its selection deadline for the Cook Agreement';
+  end if;
+  if exists (select 1 from public.notifications where user_id = v_cust2 and kind in ('box_kitchen_unavailable', 'cycle_skipped'))
+     or (select count(*) from public.notifications where user_id = v_cook and kind = 'cook_agreement_required') < 4 then
+    raise exception 'REGRESSION: opening a cycle for a cook without a current acceptance did not tell only the cook';
   end if;
   select * into v_rec from public.subscription_cycles where id = v_open;
   if v_rec.status <> 'skipped' or v_rec.total_cents <> 0
      or exists (select 1 from public.capacity_reservations where source = 'cycle' and source_id = v_open and not released) then
     raise exception 'REGRESSION: a cycle past its deadline was closed for charging without a current Cook Agreement acceptance (%)', v_rec.status;
   end if;
+  if not exists (select 1 from public.subscription_events where cycle_id = v_open and event = 'cook_agreement_missing')
+     or not exists (select 1 from public.notifications where user_id = v_cust and kind = 'cycle_skipped') then
+    raise exception 'REGRESSION: a renewal skipped for the Cook Agreement did not tell the customer';
+  end if;
   select * into v_rec from public.subscription_cycles where id = v_closed;
   if v_rec.status <> 'selection_closed' or v_rec.total_cents <> 5500 or v_rec.payment_status <> 'pending' then
     raise exception 'REGRESSION: a cycle already closed for charging was changed by the Cook Agreement gate';
   end if;
   if exists (select 1 from public.subscription_cycle_items where cycle_id = v_boxcycle)
-     or (select total_cents from public.subscription_cycles where id = v_boxcycle) <> 0 then
+     or not exists (select 1 from public.subscription_events where cycle_id = v_boxcycle and event = 'box_kitchen_agreement_missing') then
     raise exception 'REGRESSION: a box cycle kept a kitchen without a current Cook Agreement acceptance at closeout';
   end if;
-  select c.id into v_rec from public.subscription_cycles c where c.subscription_id = v_box2;
-  if v_rec.id is null or exists (select 1 from public.subscription_cycle_items where cycle_id = v_rec.id)
-     or not exists (select 1 from public.subscription_events where cycle_id = v_rec.id and event = 'box_kitchen_agreement_missing') then
-    raise exception 'REGRESSION: a new box cycle kept a kitchen without a current Cook Agreement acceptance';
+  select * into v_rec from public.subscription_cycles where id = v_boxcycle;
+  if v_rec.status <> 'skipped' or v_rec.payment_status <> 'skipped' or v_rec.total_cents <> 0 then
+    raise exception 'REGRESSION: a box cycle emptied by the Cook Agreement gate was left % (payment %), which stalls the subscription', v_rec.status, v_rec.payment_status;
   end if;
-  perform public.promote_waitlisted_cycles(v_k, current_date + 3);
-  if (select status from public.subscription_cycles where id = v_skipped) <> 'skipped' then
+  if exists (select 1 from public.capacity_reservations
+             where kitchen_id = v_k and source = 'cycle' and source_id = v_boxcycle and not released) then
+    raise exception 'REGRESSION: a kitchen dropped from a box at closeout kept its capacity reservation';
+  end if;
+  perform public.promote_waitlisted_cycles(v_k, current_date + 4);
+  if (select status from public.subscription_cycles where id = v_waitlisted) <> 'skipped' then
     raise exception 'REGRESSION: a skipped cycle was reopened for a kitchen without a current Cook Agreement acceptance';
   end if;
 
@@ -1358,24 +1439,29 @@ begin
   insert into public.subscription_cycles (subscription_id, kitchen_id, cycle_start, cycle_end, delivery_date, billing_date, selection_deadline, status)
   values (v_sub2, v_k, current_date + 2, current_date + 8, current_date + 2, current_date, now() - interval '1 hour', 'selection_open')
   returning id into v_open2;
-  insert into public.subscription_cycles (subscription_id, kitchen_id, cycle_start, cycle_end, delivery_date, billing_date, selection_deadline, status, is_box)
-  values (v_box, null, current_date + 2, current_date + 8, current_date + 2, current_date, now() - interval '1 hour', 'selection_open', true)
-  returning id into v_boxcycle2;
-  insert into public.subscription_cycle_items (cycle_id, meal_id, qty, kitchen_id, unit_price_cents) values (v_boxcycle2, v_meal, 2, v_k, 1200);
+  -- the cycles opened in phase 3 reach their selection deadline after the cook accepted
+  update public.subscription_cycles set selection_deadline = now() - interval '1 minute' where id in (v_early, v_box2cycle);
+  -- the box whose cycle was skipped at closeout is due again
+  update public.subscriptions set next_cycle_date = current_date + 8 where id = v_box;
   perform public.advance_cycles();
-  if not exists (select 1 from public.subscription_cycles where subscription_id = v_sub and cycle_start = current_date + 10 and status = 'selection_open') then
-    raise exception 'REGRESSION: renewals did not resume after the cook accepted the Cook Agreement';
+  if (select status from public.subscription_cycles where id = v_early) <> 'selection_closed'
+     or (select total_cents from public.subscription_cycles where id = v_early) <> 5500 then
+    raise exception 'REGRESSION: a renewal opened before the cook accepted was not billed although they accepted before its deadline';
   end if;
   if (select status from public.subscription_cycles where id = v_open2) <> 'selection_closed'
      or (select total_cents from public.subscription_cycles where id = v_open2) <> 5500 then
     raise exception 'REGRESSION: an accepted cook''s cycle was not closed for charging';
   end if;
-  if (select status from public.subscription_cycles where id = v_boxcycle2) <> 'selection_closed'
-     or not exists (select 1 from public.subscription_cycle_items where cycle_id = v_boxcycle2 and kitchen_id = v_k) then
-    raise exception 'REGRESSION: an accepted cook''s box items were dropped';
+  if (select status from public.subscription_cycles where id = v_box2cycle) <> 'selection_closed'
+     or not exists (select 1 from public.subscription_cycle_items where cycle_id = v_box2cycle and kitchen_id = v_k) then
+    raise exception 'REGRESSION: box items kept until the deadline were dropped although the cook accepted before it';
   end if;
-  perform public.promote_waitlisted_cycles(v_k, current_date + 3);
-  if (select status from public.subscription_cycles where id = v_skipped) <> 'selection_open' then
+  if not exists (select 1 from public.subscription_cycles
+                 where subscription_id = v_box and cycle_start = current_date + 8 and status = 'selection_open') then
+    raise exception 'REGRESSION: a box whose cycle the Cook Agreement gate emptied got no new cycle after the cook accepted';
+  end if;
+  perform public.promote_waitlisted_cycles(v_k, current_date + 4);
+  if (select status from public.subscription_cycles where id = v_waitlisted) <> 'selection_open' then
     raise exception 'REGRESSION: a skipped cycle was not reopened after the cook accepted';
   end if;
 

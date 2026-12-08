@@ -8,20 +8,27 @@
 -- * is_kitchen_orderable(): meals leave the buyer-facing meals policy; subscribe-plan and
 --   subscribe-box refuse before their first Stripe call; create_experience_booking() refuses before
 --   it inserts the booking, which book-experience needs before it creates a PaymentIntent.
+--   is_kitchen_orderable_ignoring_agreement() is the same test without the agreement. A retry of
+--   work already created is checked with it alone, so create_experience_booking() and subscribe-plan
+--   return the customer's existing booking or active subscription and refuse only new ones.
 -- * orders, BEFORE INSERT of an order that is not already paid: create-order inserts the order
 --   before it creates the PaymentIntent. Paid inserts (reconcile_paid_pi, reconcile_invoice record
 --   money already taken) are never checked.
--- * quotes, BEFORE INSERT/UPDATE that makes a quote pending or changes its amount or deposit:
---   submit-quote. Quotes cost nothing; accepting one is gated below.
+-- * quotes, BEFORE INSERT of a pending quote, and BEFORE UPDATE that makes a quote pending or changes
+--   its amount or deposit. submit-quote upserts, and an upsert runs the BEFORE INSERT trigger even
+--   when the quote already exists, so submit-quote refuses every send, including re-sending an
+--   unchanged pending quote. Quotes cost nothing; accepting one is gated below.
 -- * accept_quote(): before the booking row; accept-quote-and-deposit creates the deposit
 --   PaymentIntent only after it returns. A retry that reuses an existing booking is not refused.
 -- * subscriptions, BEFORE INSERT with a kitchen: subscribe-plan, after its card setup calls (no
 --   charge) and before the first cycle exists.
 -- * service_requests, fulfilled_plan_id set or changed: fulfill-plan-request.
--- * advance_cycles(): a new plan cycle is skipped (no charge, customer and cook told); a box drops
---   that kitchen's items; at the selection deadline, the last step before the charge worker bills
---   a cycle, an open cycle is skipped or the kitchen's box items are dropped the same way.
---   promote_waitlisted_cycles() does not reopen a skipped cycle for such a kitchen.
+-- * advance_cycles(): a new cycle opens as usual and the cook is told early, so a cook who accepts
+--   before the selection deadline keeps that delivery. At the selection deadline, the last step
+--   before the charge worker bills a cycle, a plan cycle is skipped and a box drops that kitchen's
+--   items and releases its capacity; a box left with no items is skipped. Customer and cook are
+--   told; nothing is charged. promote_waitlisted_cycles() does not reopen a skipped cycle for such
+--   a kitchen.
 --
 -- Never refused: orders, bookings and cycles already created or charged (including closed cycles
 -- awaiting the charge worker and balance charges on accepted bookings), status changes, refunds,
@@ -29,7 +36,8 @@
 --
 -- Every refusal carries the token cook_agreement_required in its message (SQLSTATE P0016).
 
-create or replace function public.is_kitchen_orderable(kid uuid)
+-- The orderable test as it stood before this migration (verified, open, payouts enabled).
+create or replace function public.is_kitchen_orderable_ignoring_agreement(kid uuid)
 returns boolean
 language sql
 stable
@@ -43,8 +51,21 @@ as $function$
       and k.verification_status = 'verified'
       and k.availability = 'open'
       and sa.payouts_enabled = true
-      and public.has_current_cook_agreement(k.id)
   );
+$function$;
+
+revoke all on function public.is_kitchen_orderable_ignoring_agreement(uuid) from public, anon, authenticated;
+grant execute on function public.is_kitchen_orderable_ignoring_agreement(uuid) to service_role;
+
+create or replace function public.is_kitchen_orderable(kid uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path to 'public'
+as $function$
+  select public.is_kitchen_orderable_ignoring_agreement(kid)
+     and public.has_current_cook_agreement(kid);
 $function$;
 
 create or replace function public.require_cook_agreement_for_new_sale()
@@ -63,7 +84,10 @@ begin
     -- trigger WHEN: insert with a kitchen (plan subscriptions; a box has none, its cycles are gated)
     v_kitchen := new.kitchen_id;
   elsif tg_table_name = 'quotes' then
-    -- trigger WHEN: the row is pending afterwards
+    -- trigger WHEN: the row is pending afterwards. Every INSERT is checked, including an upsert
+    -- (INSERT ... ON CONFLICT DO UPDATE) that lands on an existing quote: submit-quote upserts, so
+    -- re-sending an unchanged pending quote is refused too. Only a plain UPDATE that keeps the
+    -- kitchen and price of a pending quote passes.
     if tg_op = 'UPDATE'
        and old.status = 'pending'
        and old.kitchen_id is not distinct from new.kitchen_id
@@ -216,7 +240,59 @@ $function$;
 revoke all on function public.accept_quote(uuid) from public, anon;
 grant execute on function public.accept_quote(uuid) to authenticated;
 
--- advance_cycles: unchanged from 20260925183000 except for the four agreement checks.
+-- create_experience_booking: unchanged from 20260925187000 except that the agreement is checked after
+-- the reuse of the customer's active booking, so a retry after a lost payment response still gets
+-- its booking back. The other orderable conditions are checked first, exactly as before.
+create or replace function public.create_experience_booking(p_experience uuid, p_session uuid, p_guests integer)
+returns jsonb language plpgsql security definer set search_path to 'public' as $body$
+declare v_cust uuid := auth.uid(); e experiences; s experience_sessions; v_used int; v_amount int; v_fee int; v_hold int; v_bid uuid; v_existing bookings;
+begin
+  if v_cust is null then raise exception 'auth required'; end if;
+  select * into e from experiences where id = p_experience;
+  if e.id is null or e.status <> 'published' then raise exception 'experience not available'; end if;
+  if not public.is_kitchen_orderable_ignoring_agreement(e.kitchen_id) then raise exception 'This kitchen is not taking bookings right now.'; end if;
+  select * into s from experience_sessions where id = p_session for update;
+  if s.id is null or s.experience_id <> p_experience then raise exception 'session not found'; end if;
+  if s.status <> 'open' then raise exception 'session not open'; end if;
+  if s.starts_at <= now() then raise exception 'session already started'; end if;
+  if s.capacity is null or s.capacity < 1 then raise exception 'bad capacity'; end if;
+  if p_guests < e.min_guests or p_guests > e.max_guests then raise exception 'guests out of range'; end if;
+  if e.price_model = 'flat' then
+    if e.price_cents is null then raise exception 'flat experience missing price'; end if;
+    if p_guests > s.capacity then raise exception 'party exceeds capacity'; end if;
+    v_amount := e.price_cents; v_hold := s.capacity;
+  else
+    if e.per_person_cents is null then raise exception 'experience missing price'; end if;
+    v_amount := e.per_person_cents * p_guests; v_hold := p_guests;
+  end if;
+  v_fee := round(v_amount * coalesce(e.service_fee_bps, 1500) / 10000.0)::int;
+  select * into v_existing from bookings
+   where customer_id = v_cust and session_id = p_session
+     and status in ('pending_deposit','confirmed','in_progress','completed')
+   order by created_at desc limit 1;
+  if v_existing.id is not null then
+    -- The first attempt's amount and seat hold are immutable. Its Stripe idempotency key is
+    -- booking-scoped, so changing guests here would make the saved booking disagree with the
+    -- PaymentIntent that a retry must recover.
+    return jsonb_build_object('bookingId',v_existing.id,'amountCents',v_existing.amount_cents,'deduped',true,
+      'alreadyPaid',v_existing.status in ('confirmed','in_progress','completed'));
+  end if;
+  -- A new booking needs the cook's acceptance of the current Cook Agreement.
+  if not public.has_current_cook_agreement(e.kitchen_id) then raise exception 'This kitchen is not taking bookings right now.'; end if;
+  select coalesce(sum(r.guests),0) into v_used
+    from experience_seat_reservations r join bookings b on b.id=r.booking_id
+   where r.session_id=p_session and r.released_at is null
+     and (b.status in ('confirmed','in_progress','completed') or (b.status='pending_deposit' and r.created_at>now()-interval '15 minutes'));
+  if v_used+v_hold>s.capacity then return jsonb_build_object('full',true); end if;
+  insert into bookings(kitchen_id,customer_id,booking_kind,experience_id,session_id,guests,amount_cents,deposit_cents,service_fee_cents,event_date,status,idempotency_key)
+    values(e.kitchen_id,v_cust,'experience',p_experience,p_session,p_guests,v_amount,v_amount,v_fee,s.starts_at::date,'pending_deposit','exp_'||replace(gen_random_uuid()::text,'-',''))
+    returning id into v_bid;
+  insert into experience_seat_reservations(session_id,booking_id,guests) values(p_session,v_bid,v_hold);
+  return jsonb_build_object('bookingId',v_bid,'amountCents',v_amount,'alreadyPaid',false);
+end $body$;
+
+-- advance_cycles: unchanged from 20260925183000 except for the agreement notices when a cycle opens
+-- and the agreement checks at closeout.
 CREATE OR REPLACE FUNCTION public.advance_cycles()
  RETURNS void
  LANGUAGE plpgsql
@@ -227,7 +303,7 @@ declare
   s record; pl record; c record;
   v_delivery date; v_deadline timestamptz; v_cycle uuid; v_res uuid; v_portions int;
   v_subtotal int; v_fee int; v_tax int; v_total int; v_qty int; v_disc int; v_k uuid;
-  v_member boolean; v_week_idx int; v_verified boolean;
+  v_member boolean; v_week_idx int; v_verified boolean; v_dropped boolean;
 begin
   perform set_config('app.system_write', 'on', true);
 
@@ -276,16 +352,6 @@ begin
           delete from subscription_cycle_items where cycle_id=v_cycle and kitchen_id=v_k;
           insert into subscription_events(subscription_id, cycle_id, event, actor, meta)
             values(s.id, v_cycle, 'box_kitchen_unverified', 'system', jsonb_build_object('kitchen_id', v_k, 'delivery_date', v_delivery));
-        elsif not public.has_current_cook_agreement(v_k) then
-          delete from subscription_cycle_items where cycle_id=v_cycle and kitchen_id=v_k;
-          insert into subscription_events(subscription_id, cycle_id, event, actor, meta)
-            values(s.id, v_cycle, 'box_kitchen_agreement_missing', 'system', jsonb_build_object('kitchen_id', v_k, 'delivery_date', v_delivery));
-          perform notify(s.customer_id, 'box_kitchen_unavailable',
-            'A cook in your box is unavailable',
-            'One kitchen in your weekly box is unavailable for ' || to_char(v_delivery, 'Mon DD') || '. Its items were dropped from that delivery and your total was adjusted.');
-          perform notify((select k.owner_id from kitchens k where k.id = v_k), 'cook_agreement_required',
-            'Accept the updated Cook Agreement',
-            'Your dishes were left out of a customer''s weekly box for ' || to_char(v_delivery, 'Mon DD') || ' because you have not accepted the updated Cook Agreement. Accept it in My Hub to start selling again.');
         elsif reserve_capacity(v_k, v_delivery, v_portions, 'cycle', v_cycle) is null then
           delete from subscription_cycle_items where cycle_id=v_cycle and kitchen_id=v_k;
           insert into subscription_events(subscription_id, cycle_id, event, actor, meta)
@@ -293,6 +359,12 @@ begin
           perform notify(s.customer_id, 'box_kitchen_full',
             'A cook in your box is full',
             'One kitchen in your weekly box reached capacity for ' || to_char(v_delivery, 'Mon DD') || ' — its items were dropped from that delivery and your total was adjusted.');
+        elsif not public.has_current_cook_agreement(v_k) then
+          -- Kept for now: the cook can still accept before the selection deadline, where closeout
+          -- below drops the items if they have not. Only the cook is told at this point.
+          perform notify((select k.owner_id from kitchens k where k.id = v_k), 'cook_agreement_required',
+            'Accept the updated Cook Agreement',
+            'A customer''s weekly box for ' || to_char(v_delivery, 'Mon DD') || ' includes your dishes. Accept the updated Cook Agreement in My Hub before ' || to_char(v_deadline, 'Mon DD') || ' or they will be left out and the customer will not be charged for them.');
         end if;
       end loop;
       insert into subscription_events(subscription_id, cycle_id, event, to_status, actor)
@@ -328,22 +400,6 @@ begin
       continue;
     end if;
 
-    if not public.has_current_cook_agreement(s.kitchen_id) then
-      -- The cook has not accepted the current Cook Agreement: no new paid cycle. Same shape as the
-      -- unverified skip above; the next cycle is tried again, so renewals resume once the cook accepts.
-      update subscription_cycles set status='skipped', skipped=true, payment_status='skipped', total_cents=0, updated_at=now() where id=v_cycle;
-      insert into subscription_events(subscription_id,cycle_id,event,to_status,actor,meta)
-        values(s.id, v_cycle, 'cook_agreement_missing', 'skipped', 'system', jsonb_build_object('delivery_date', v_delivery));
-      perform notify(s.customer_id, 'cycle_skipped',
-        'This week''s delivery was skipped',
-        coalesce(pl.name, 'Your meal plan') || ' is temporarily unavailable for ' || to_char(v_delivery, 'Mon DD') || '. You were not charged.');
-      perform notify((select k.owner_id from kitchens k where k.id = s.kitchen_id), 'cook_agreement_required',
-        'A renewal was skipped',
-        'The ' || to_char(v_delivery, 'Mon DD') || ' delivery of ' || coalesce(pl.name, 'your meal plan') || ' was skipped and the customer was not charged, because you have not accepted the updated Cook Agreement. Accept it in My Hub to start selling again.');
-      update subscriptions set next_cycle_date = v_delivery + (7*coalesce(s.cadence_weeks,1)), updated_at=now() where id=s.id;
-      continue;
-    end if;
-
     v_portions := coalesce(pl.meals_per_delivery,1) * coalesce(pl.servings,1);
     v_res := reserve_capacity(s.kitchen_id, v_delivery, v_portions, 'cycle', v_cycle);
     if v_res is null then
@@ -372,6 +428,13 @@ begin
       end if;
       insert into subscription_events(subscription_id,cycle_id,event,to_status,actor)
         values(s.id, v_cycle, 'cycle_opened', 'selection_open', 'cron');
+      if not public.has_current_cook_agreement(s.kitchen_id) then
+        -- The cycle stays open: the cook can still accept before the selection deadline, where
+        -- closeout below skips it if they have not. Only the cook is told at this point.
+        perform notify((select k.owner_id from kitchens k where k.id = s.kitchen_id), 'cook_agreement_required',
+          'Accept the updated Cook Agreement',
+          'The ' || to_char(v_delivery, 'Mon DD') || ' delivery of ' || coalesce(pl.name, 'your meal plan') || ' will be skipped and the customer not charged unless you accept the updated Cook Agreement in My Hub before ' || to_char(v_deadline, 'Mon DD') || '.');
+      end if;
     end if;
     update subscriptions set next_cycle_date = v_delivery + (7*coalesce(s.cadence_weeks,1)), updated_at=now() where id=s.id;
   end loop;
@@ -385,9 +448,14 @@ begin
     v_member := is_prepplus_member(s.customer_id);  -- PrepPlus: waive Preppa's fee, locked at snapshot
 
     if c.is_box then
+      v_dropped := false;
       for v_k in select distinct kitchen_id from subscription_cycle_items where cycle_id=c.id loop
         if not public.has_current_cook_agreement(v_k) then
+          v_dropped := true;
           delete from subscription_cycle_items where cycle_id=c.id and kitchen_id=v_k;
+          -- this kitchen no longer cooks for the delivery; no promote_waitlisted_cycles(): it cannot sell
+          update capacity_reservations set released = true
+           where kitchen_id = v_k and source = 'cycle' and source_id = c.id and not released;
           insert into subscription_events(subscription_id, cycle_id, event, actor, meta)
             values(s.id, c.id, 'box_kitchen_agreement_missing', 'system', jsonb_build_object('kitchen_id', v_k, 'delivery_date', c.delivery_date));
           perform notify(s.customer_id, 'box_kitchen_unavailable',
@@ -398,6 +466,20 @@ begin
             'Your dishes were left out of a customer''s weekly box for ' || to_char(c.delivery_date, 'Mon DD') || ' because you have not accepted the updated Cook Agreement. Accept it in My Hub to start selling again.');
         end if;
       end loop;
+      if v_dropped and not exists (select 1 from subscription_cycle_items where cycle_id=c.id) then
+        -- Nothing left to deliver. Skip it like a plan cycle: a selection_closed cycle with total 0 is
+        -- never claimed by the charge worker and blocks the next cycle from being created.
+        update subscription_cycles
+           set status='skipped', skipped=true, payment_status='skipped',
+               subtotal_cents=0, discount_cents=0, service_fee_cents=0, tax_cents=0, total_cents=0, updated_at=now()
+         where id=c.id;
+        insert into subscription_events(subscription_id,cycle_id,event,from_status,to_status,actor,meta)
+          values(s.id, c.id, 'cook_agreement_missing', 'selection_open', 'skipped', 'system', jsonb_build_object('delivery_date', c.delivery_date));
+        perform notify(s.customer_id, 'cycle_skipped',
+          'This week''s box was skipped',
+          'Your weekly box for ' || to_char(c.delivery_date, 'Mon DD') || ' was skipped because its cooks are unavailable. You were not charged.');
+        continue;
+      end if;
       select coalesce(sum(unit_price_cents * qty),0) into v_subtotal from subscription_cycle_items where cycle_id=c.id;
       v_disc  := round(v_subtotal * coalesce(s.discount_bps,0) / 10000.0)::int;
       v_fee   := round(v_subtotal * (case when v_member then 0 else coalesce(s.service_fee_bps,1500) end) / 10000.0)::int;

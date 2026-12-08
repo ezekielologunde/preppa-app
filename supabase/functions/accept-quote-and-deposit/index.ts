@@ -168,6 +168,8 @@ Deno.serve(async (req) => {
       if (code === 'P0011') return json(409, { error: 'This quote can no longer be accepted.' });
       if (code === 'P0012') return json(409, { error: 'This request already has an active booking.' });
       if (code === 'P0013') return json(400, { error: 'This cook has not finished payout setup yet.' });
+      // accept_quote refuses a new booking until the cook accepts the current Cook Agreement (20261209020000).
+      if (code === 'P0016') return json(409, { error: "This kitchen can't take new orders right now.", code: 'cook_agreement_required' });
       return json(500, { error: 'Could not start your booking. Please try again.' });
     }
     const bk = accepted as any;

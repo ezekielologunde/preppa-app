@@ -64,8 +64,10 @@ Deno.serve(async (req) => {
       note: note ?? null, status: 'pending',
     }, { onConflict: 'request_id,kitchen_id' }).select('id').single();
     if (qErr) {
-      // quotes_require_cook_agreement (20261209020000) refuses a new or revised quote until the cook
-      // accepts the current Cook Agreement; pass the token through so the app can open that screen.
+      // quotes_require_cook_agreement (20261209020000) refuses every send until the cook accepts the
+      // current Cook Agreement: this upsert runs the BEFORE INSERT trigger even when the quote exists,
+      // so re-sending an unchanged pending quote is refused too. Pass the token through so the app can
+      // open that screen.
       if (String((qErr as any).message ?? '').includes(COOK_AGREEMENT_REQUIRED)) {
         return json(409, { error: `${COOK_AGREEMENT_REQUIRED}: accept the updated Cook Agreement in My Hub to send quotes.`, code: COOK_AGREEMENT_REQUIRED });
       }
