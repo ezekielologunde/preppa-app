@@ -1006,7 +1006,7 @@ declare
   v_exp uuid; v_sess uuid; v_order uuid; v_sub uuid; v_sub2 uuid; v_box uuid; v_box2 uuid;
   v_open uuid; v_open2 uuid; v_closed uuid; v_boxcycle uuid;
   v_applied uuid; v_booking uuid; v_version text;
-  v_early uuid; v_box2cycle uuid; v_waitlisted uuid; v_exp_booking uuid;
+  v_early uuid; v_box2cycle uuid; v_waitlisted uuid; v_exp_booking uuid; v_n_cycle uuid;
   v_n int; v_rec record; v_json jsonb; v_tables text[];
 begin
   -- contract and grants
@@ -1422,6 +1422,21 @@ begin
     raise exception 'REGRESSION: a skipped cycle was reopened for a kitchen without a current Cook Agreement acceptance';
   end if;
 
+  -- the apply-time notice (notify_cooks_to_accept_cook_agreement, run by the gate migration) reaches
+  -- the cook and names the earliest selection deadline still ahead among the cycles they cook for
+  select count(*) into v_n from public.notifications where user_id = v_cook and kind = 'cook_agreement_required';
+  if public.notify_cooks_to_accept_cook_agreement() < 1
+     or (select count(*) from public.notifications where user_id = v_cook and kind = 'cook_agreement_required') <> v_n + 1
+     or not exists (select 1 from public.notifications where user_id = v_cook and kind = 'cook_agreement_required'
+                    and body like '%closes on ' || to_char((select min(selection_deadline) from public.subscription_cycles
+                                                            where id in (v_early, v_box2cycle)), 'Mon DD') || ':%') then
+    raise exception 'REGRESSION: the apply-time Cook Agreement notice did not reach the cook with their earliest open deadline';
+  end if;
+  if has_function_privilege('authenticated', 'public.notify_cooks_to_accept_cook_agreement()', 'execute')
+     or has_function_privilege('anon', 'public.notify_cooks_to_accept_cook_agreement()', 'execute') then
+    raise exception 'REGRESSION: clients can send the Cook Agreement notice';
+  end if;
+
   -- never blocked while the cook is not current: cancelling, refunding and recording paid money
   update public.orders set status = 'cancelled' where id = v_order;
   update public.orders set pay_status = 'refunded' where idempotency_key = 'agreement-paid-1' and customer_id = v_cust;
@@ -1460,7 +1475,17 @@ begin
                  where subscription_id = v_box and cycle_start = current_date + 8 and status = 'selection_open') then
     raise exception 'REGRESSION: a box whose cycle the Cook Agreement gate emptied got no new cycle after the cook accepted';
   end if;
+  -- an older waitlisted cycle for the same delivery whose selection deadline has passed stays
+  -- skipped: its customer was told they were not charged, and the next closeout would bill it
+  insert into public.subscription_cycles (subscription_id, kitchen_id, cycle_start, cycle_end, delivery_date, billing_date, selection_deadline,
+                                          status, skipped, payment_status, total_cents, created_at)
+  values (v_sub, v_k, current_date + 4, current_date + 10, current_date + 4, current_date - 1, now() - interval '1 hour',
+          'skipped', true, 'skipped', 0, now() - interval '1 day')
+  returning id into v_n_cycle;
   perform public.promote_waitlisted_cycles(v_k, current_date + 4);
+  if (select status from public.subscription_cycles where id = v_n_cycle) <> 'skipped' then
+    raise exception 'REGRESSION: a skipped cycle was reopened after its selection deadline had passed';
+  end if;
   if (select status from public.subscription_cycles where id = v_waitlisted) <> 'selection_open' then
     raise exception 'REGRESSION: a skipped cycle was not reopened after the cook accepted';
   end if;

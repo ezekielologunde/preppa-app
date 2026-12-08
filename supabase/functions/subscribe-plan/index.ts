@@ -116,6 +116,18 @@ const stripe = new Stripe(requireEnv('STRIPE_SECRET_KEY'), {
 function admin() {
   return createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
 }
+// The orderable test without the Cook Agreement (verified, open, payouts enabled). Before
+// 20261209020000_cook_agreement_gate.sql is applied the rpc does not exist (PostgREST PGRST202) and
+// is_kitchen_orderable is that same test, so fall back to it rather than refuse every signup.
+async function isOrderableIgnoringAgreement(db: any, kid: string): Promise<boolean> {
+  const { data, error } = await db.rpc('is_kitchen_orderable_ignoring_agreement', { kid });
+  if ((error as any)?.code === 'PGRST202') {
+    const { data: before } = await db.rpc('is_kitchen_orderable', { kid });
+    return before === true;
+  }
+  return data === true;
+}
+
 async function getOrCreateCustomer(db: any, uid: string, email: string | null): Promise<string> {
   const { data: prof } = await db.from('profiles').select('stripe_customer_id').eq('id', uid).maybeSingle();
   if (prof?.stripe_customer_id) return prof.stripe_customer_id as string;
@@ -216,8 +228,7 @@ Deno.serve(async (req) => {
     // product decision, not changed here.
     // The Cook Agreement part of is_kitchen_orderable (20261209020000) is checked after the duplicate
     // lookup below, so a retry still gets back the subscription it already created.
-    const { data: orderableIgnoringAgreement } = await db.rpc('is_kitchen_orderable_ignoring_agreement', { kid: plan.kitchen_id });
-    if (!orderableIgnoringAgreement) return json(409, { error: 'This kitchen is not taking new plan subscribers right now.' });
+    if (!(await isOrderableIgnoringAgreement(db, plan.kitchen_id))) return json(409, { error: 'This kitchen is not taking new plan subscribers right now.' });
 
     // one active subscription per plan
     const { data: dupe } = await db.from('subscriptions').select('id, lifecycle, billing_anchor')

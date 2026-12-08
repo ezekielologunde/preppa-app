@@ -1,5 +1,15 @@
 -- Gate new sales on the Cook Agreement (needs 20261209010000_cook_agreement_record.sql).
 --
+-- Order of release:
+-- 1. The app's accept screen (app/hub/agreement.tsx and the My Hub banner) must be live before this
+--    migration is applied: from the moment it runs, every cook without an acceptance is refused new
+--    sales and is told to accept in My Hub.
+-- 2. Apply this migration. At apply time it notifies the owner of every verified kitchen without a
+--    current acceptance (notify_cooks_to_accept_cook_agreement() at the end of this file), naming the
+--    earliest selection deadline of that kitchen's open cycles where there is one.
+-- 3. Deploy the edge functions changed on this branch after it: subscribe-plan, subscribe-box,
+--    create-order, accept-quote-and-deposit, submit-quote and fulfill-plan-request.
+--
 -- No new money may start for a kitchen whose owner has not accepted the agreement version in force
 -- now. Nothing is paused or rewritten: everything returns as soon as the cook accepts. Existing
 -- cooks have no acceptance rows, so this blocks them until they accept; that is intended.
@@ -28,7 +38,8 @@
 --   before the charge worker bills a cycle, a plan cycle is skipped and a box drops that kitchen's
 --   items and releases its capacity; a box left with no items is skipped. Customer and cook are
 --   told; nothing is charged. promote_waitlisted_cycles() does not reopen a skipped cycle for such
---   a kitchen.
+--   a kitchen, nor for any kitchen once the cycle's selection deadline has passed (the customer was
+--   told they were not charged for it).
 --
 -- Never refused: orders, bookings and cycles already created or charged (including closed cycles
 -- awaiting the charge worker and balance charges on accepted bookings), status changes, refunds,
@@ -554,7 +565,9 @@ begin
                      and c3.status in ('scheduled','selection_open','selection_closed','charged'));
 end $function$;
 
--- promote_waitlisted_cycles: unchanged from 20260809032154 except for the agreement check.
+-- promote_waitlisted_cycles: unchanged from 20260809032154 except for the agreement check and the
+-- selection deadline: a cycle skipped past its deadline stays skipped. Its customer was told they were
+-- not charged, and reopening it would let the next closeout bill it at once.
 CREATE OR REPLACE FUNCTION public.promote_waitlisted_cycles(p_kitchen uuid, p_date date)
  RETURNS void
  LANGUAGE plpgsql
@@ -572,6 +585,7 @@ begin
   for cy in
     select * from subscription_cycles
     where kitchen_id = p_kitchen and delivery_date = p_date and status = 'skipped' and not is_box
+      and selection_deadline > now()
     order by created_at asc
   loop
     select * into s from subscriptions where id = cy.subscription_id;
@@ -610,3 +624,43 @@ begin
 end $function$;
 
 revoke execute on function public.promote_waitlisted_cycles(uuid, date) from public, anon, authenticated;
+
+-- Tell the owner of every verified kitchen without a current acceptance, once. Where the kitchen has
+-- an open cycle (a plan cycle, or a box cycle holding its dishes) whose selection deadline is still
+-- ahead, the earliest deadline is named: accepting after it skips that delivery. Kept as a function
+-- so a later migration that publishes a new version can call it again. Returns the number notified.
+create or replace function public.notify_cooks_to_accept_cook_agreement()
+returns integer
+language plpgsql
+security definer
+set search_path to 'public'
+as $function$
+declare
+  r record;
+  v_n integer := 0;
+begin
+  for r in
+    select k.owner_id,
+           (select min(cy.selection_deadline) from subscription_cycles cy
+             where cy.status = 'selection_open' and not cy.skipped and cy.selection_deadline > now()
+               and (cy.kitchen_id = k.id
+                    or exists (select 1 from subscription_cycle_items ci where ci.cycle_id = cy.id and ci.kitchen_id = k.id))
+           ) as deadline
+    from kitchens k
+    where k.verification_status = 'verified'
+      and not public.has_current_cook_agreement(k.id)
+  loop
+    perform notify(r.owner_id, 'cook_agreement_required',
+      'Accept the updated Cook Agreement',
+      'The Cook Agreement has been updated. Accept it in My Hub to keep taking new orders, quotes, bookings and subscribers.'
+      || case when r.deadline is null then ''
+              else ' A delivery you cook for closes on ' || to_char(r.deadline, 'Mon DD')
+                   || ': accept before then or it will be skipped and the customer not charged.' end);
+    v_n := v_n + 1;
+  end loop;
+  return v_n;
+end $function$;
+
+revoke all on function public.notify_cooks_to_accept_cook_agreement() from public, anon, authenticated;
+
+select public.notify_cooks_to_accept_cook_agreement();
