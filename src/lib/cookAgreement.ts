@@ -4,7 +4,7 @@
 // before launch. Bump COOK_AGREEMENT_VERSION whenever the terms change so we can
 // record exactly which version each cook accepted.
 
-export const COOK_AGREEMENT_VERSION = '2026-07-draft-2';
+export const COOK_AGREEMENT_VERSION = '2026-12-draft-3';
 
 export const COOK_AGREEMENT_SUMMARY =
   'By applying, you confirm your details are true and you take responsibility for the food you make.';
@@ -29,8 +29,10 @@ your food and are solely responsible for it. By applying to cook on Preppa you a
    storage and transport (keeping cold foods cold and hot foods hot). You will not
    sell food you would not serve your own family.
 
-4. Allergens & honesty. You will accurately describe your dishes and disclose common
-   allergens on request. You will not misrepresent ingredients.
+4. Allergens & honesty. You will accurately describe your dishes, list their
+   ingredients, and disclose every applicable major allergen when you list them, and
+   keep that information current when a recipe changes. You will not misrepresent
+   ingredients.
 
 5. Not a certification. Preppa reviews applications to build trust, but Preppa does
    not certify, guarantee, or warrant the safety of your kitchen or your food. Your
