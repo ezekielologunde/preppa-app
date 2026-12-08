@@ -1425,8 +1425,11 @@ begin
   -- the apply-time notice (notify_cooks_to_accept_cook_agreement, run by the gate migration) reaches
   -- the cook and names the earliest selection deadline still ahead among the cycles they cook for
   select count(*) into v_n from public.notifications where user_id = v_cook and kind = 'cook_agreement_required';
-  if public.notify_cooks_to_accept_cook_agreement() < 1
-     or (select count(*) from public.notifications where user_id = v_cook and kind = 'cook_agreement_required') <> v_n + 1
+  -- two statements: one statement cannot see rows inserted by a function it calls
+  if public.notify_cooks_to_accept_cook_agreement() < 1 then
+    raise exception 'REGRESSION: the apply-time Cook Agreement notice was sent to nobody';
+  end if;
+  if (select count(*) from public.notifications where user_id = v_cook and kind = 'cook_agreement_required') <> v_n + 1
      or not exists (select 1 from public.notifications where user_id = v_cook and kind = 'cook_agreement_required'
                     and body like '%closes on ' || to_char((select min(selection_deadline) from public.subscription_cycles
                                                             where id in (v_early, v_box2cycle)), 'Mon DD') || ':%') then
