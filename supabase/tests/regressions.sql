@@ -932,6 +932,64 @@ begin
   perform pg_catalog.set_config('request.jwt.claims', '', true);
 end $$;
 
+-- Clients never write kitchens, meals, plans or plan_items directly (20261208210000): a signed-in
+-- user could otherwise create a kitchen that is already 'verified'. The application function, the
+-- supported way in, must still work and must create a 'pending' kitchen.
+do $$
+declare
+  v_user uuid := gen_random_uuid();
+  v_kitchen uuid;
+  t text;
+  p text;
+  stmt text;
+begin
+  foreach t in array array['kitchens', 'meals', 'plans', 'plan_items'] loop
+    foreach p in array array['anon', 'authenticated'] loop
+      if has_table_privilege(p, 'public.' || t, 'insert, delete, truncate')
+         or has_any_column_privilege(p, 'public.' || t, 'insert, update') then
+        raise exception 'REGRESSION: % can write % directly again', p, t;
+      end if;
+    end loop;
+  end loop;
+  if exists (select 1 from pg_policies where schemaname = 'public'
+             and tablename in ('kitchens', 'meals', 'plans', 'plan_items') and cmd <> 'SELECT') then
+    raise exception 'REGRESSION: a write policy is back on a listing table';
+  end if;
+
+  insert into auth.users (id, email, aud, role, raw_user_meta_data) values
+    (v_user, 'direct-write@example.invalid', 'authenticated', 'authenticated', '{"display_name": "direct write"}'::jsonb);
+  insert into public.profiles (id, display_name) values (v_user, 'direct write') on conflict (id) do nothing;
+  perform pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', v_user, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+
+  foreach stmt in array array[
+    format('insert into public.kitchens (owner_id, name, slug, verification_status, availability) values (%L, %L, %L, %L, %L)',
+           v_user, 'self verified', 'self-verified-probe', 'verified', 'open'),
+    'update public.kitchens set name = name',
+    'update public.meals set allergen_reviewed_at = now()',
+    'update public.plans set status = status',
+    'delete from public.plan_items'
+  ] loop
+    begin
+      execute stmt;
+      raise exception 'REGRESSION: a signed-in user ran: %', stmt;
+    exception when insufficient_privilege then
+      null;
+    end;
+  end loop;
+
+  v_kitchen := public.request_prepper_application(
+    p_kitchen_name => 'Direct Write Kitchen', p_food_handler_cert => 'TEST-123',
+    p_address_line1 => '1 Test Street', p_address_city => 'Testville', p_address_region => 'AL',
+    p_address_postal_code => '35000', p_address_country => 'US');
+  reset role;
+
+  if (select verification_status::text from public.kitchens where id = v_kitchen) is distinct from 'pending' then
+    raise exception 'REGRESSION: an application no longer creates a pending kitchen';
+  end if;
+  perform pg_catalog.set_config('request.jwt.claims', '', true);
+end $$;
+
 rollback;
 
 select 'all regression checks passed' as result;
