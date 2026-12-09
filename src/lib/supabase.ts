@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { geocodeAddress } from './geo';
 import { authStorage } from './authStorage';
-import { authStorageKeyFor, runSignOut, type SignOutResult } from './signOutCore';
+import { authStorageKeyFor, createAutoRefreshResume, restartAutoRefresh, runSignOut, type SignOutResult } from './signOutCore';
 
 /**
  * Supabase + Stripe connection for real card payments (LIVE mode).
@@ -174,6 +174,14 @@ export async function updatePassword(password: string) {
  * background through admin.signOut, which does not touch local storage.
  * Never rejects; do not await it on the UI path.
  */
+const autoRefreshAfterSignOut = createAutoRefreshResume(() => restartAutoRefresh(supabase.auth));
+
+/** Call with every auth event (the store's onAuthStateChange, outside the auth lock): after a
+ *  sign-out stopped background token refresh, the next SIGNED_IN starts it again, once. */
+export function resumeAutoRefreshOnSignIn(event: string): void {
+  autoRefreshAfterSignOut.onAuthEvent(event);
+}
+
 export function signOutUser(opts: { clearLocal?: () => void; beforeServerSignOut?: () => Promise<unknown>; reconcile?: () => unknown } = {}): Promise<SignOutResult> {
   return runSignOut({
     clearLocal: opts.clearLocal,
@@ -183,7 +191,7 @@ export function signOutUser(opts: { clearLocal?: () => void; beforeServerSignOut
     revokeSession: (jwt) => supabase.auth.admin.signOut(jwt, 'global'),
     storage: authStorage,
     storageKey: AUTH_STORAGE_KEY,
-    stopAutoRefresh: () => supabase.auth.stopAutoRefresh(),
+    stopAutoRefresh: () => { autoRefreshAfterSignOut.markStopped(); return supabase.auth.stopAutoRefresh(); },
   });
 }
 

@@ -93,6 +93,53 @@ export async function removeDevicePushToken(deps: RemovePushTokenDeps): Promise<
   }
 }
 
+/** The supabase.auth methods restartAutoRefresh needs (structural, so this file imports no Supabase). */
+export interface AutoRefreshAuth {
+  startAutoRefresh: () => Promise<unknown>;
+  stopAutoRefresh: () => Promise<unknown>;
+}
+
+/**
+ * Puts background token refresh back the way the client set it up at start-up. auth-js's own
+ * start-up path is _handleVisibilityChange: on native it calls startAutoRefresh(); on web it
+ * registers the tab-visibility handler (refresh only while the tab is visible). The public
+ * startAutoRefresh() would run the ticker on web but leave that handler off, so it is only the
+ * fallback when the client does not have _handleVisibilityChange. stopAutoRefresh() first clears
+ * any handler and ticker, so the restart can never register the handler twice.
+ */
+export async function restartAutoRefresh(auth: AutoRefreshAuth): Promise<void> {
+  const handleVisibility = (auth as { _handleVisibilityChange?: () => Promise<unknown> })._handleVisibilityChange;
+  if (typeof handleVisibility !== 'function') {
+    await auth.startAutoRefresh();
+    return;
+  }
+  await auth.stopAutoRefresh();
+  await handleVisibility.call(auth);
+}
+
+export interface AutoRefreshResume {
+  /** Sign-out stopped the refresh ticker (call it where stopAutoRefresh is called). */
+  markStopped: () => void;
+  /** Feed every auth event. Restarts on the first SIGNED_IN after markStopped, once; returns
+   *  true when it restarted. Never rejects and never logs. */
+  onAuthEvent: (event: string) => boolean;
+}
+
+/** Sign-out stops the ticker and nothing else restarts it, so without this a later sign-in in the
+ *  same app run would have no background token refresh. */
+export function createAutoRefreshResume(restart: () => unknown): AutoRefreshResume {
+  let stoppedBySignOut = false;
+  return {
+    markStopped: () => { stoppedBySignOut = true; },
+    onAuthEvent: (event) => {
+      if (event !== 'SIGNED_IN' || !stoppedBySignOut) return false;
+      stoppedBySignOut = false;
+      try { Promise.resolve(restart()).catch(() => { /* best-effort */ }); } catch { /* best-effort */ }
+      return true;
+    },
+  };
+}
+
 const TIMED_OUT = Symbol('timedOut');
 
 function within<T>(p: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {

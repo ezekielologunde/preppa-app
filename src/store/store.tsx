@@ -6,7 +6,7 @@ import { computeTotals } from '../data/totals';
 import {
   signOutUser, fetchAccountState, submitPrepperApplication, updateDisplayName,
   fetchNotifications, markNotificationRead, markAllNotificationsRead, setKitchenGeo,
-  ackApprovalNotice as ackApprovalNoticeApi, deleteAccountServerSide,
+  ackApprovalNotice as ackApprovalNoticeApi, deleteAccountServerSide, resumeAutoRefreshOnSignIn,
   type ApplicationFields, type AppNotification,
 } from '../lib/supabase';
 import { supabase } from '../lib/supabase';
@@ -478,7 +478,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') return;
       // Defer out of the callback: supabase-js v2 holds the auth lock while this runs, so
       // calling auth methods (getSession, inside reconcileAccount) synchronously can deadlock.
-      setTimeout(() => { reconcileAccount(); }, 0);
+      // A sign-out stopped background token refresh; the next SIGNED_IN restarts it.
+      setTimeout(() => { resumeAutoRefreshOnSignIn(event); reconcileAccount(); }, 0);
     });
     return () => sub.subscription.unsubscribe();
   }, [ready, reconcileAccount]);
