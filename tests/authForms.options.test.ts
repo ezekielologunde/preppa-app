@@ -21,6 +21,7 @@ const CONSENT_TEXT = 'By continuing you agree to the Terms and Privacy Policy.';
 const CONSENT_REQUIRED = 'Please agree to the Terms and Privacy Policy to continue.';
 const NOTICE = 'If this email is new, we have sent next steps.';
 const CODE_MISMATCH = "That code didn't match or has expired. Request a new one.";
+const SIGNUP_NEUTRAL = 'If this email is new, check your inbox. If you already have an account, sign in or reset your password.';
 
 /* ---------------- harness (trimmed copy) ---------------- */
 
@@ -365,13 +366,16 @@ test('mapNotice: null falls back to mapError, and the code request uses the noti
   assert.deepEqual(callsOf(env, 'onNext'), []);
 });
 
-test('mapNotice absent: a duplicate sign-up is still the red, shaking mapError copy', async () => {
+// P3: with no mapNotice the form's own neutral sign-up notice applies, even when mapError is set.
+test('mapNotice absent: a duplicate sign-up shows the neutral sign-up notice as info, no shake', async () => {
   const { env, m } = mountAuth('signup', { mapError: webAuthError });
   env.impl.signUpWithPassword = async () => { throw new Error('User already registered'); };
   fillSignup(m);
   await submit(m);
-  assert.equal(colorOf(m.tree, NOTICE), 'c.red');
-  assert.equal(shakeCount(env), 1);
+  assert.equal(colorOf(m.tree, SIGNUP_NEUTRAL), 'c.green');
+  assert.equal(colorOf(m.tree, NOTICE), undefined);
+  assert.equal(shakeCount(env), 0);
+  assert.deepEqual(callsOf(env, 'onNext'), []);
 });
 
 async function recover(extra: Record<string, any>, impl?: () => Promise<unknown>) {
@@ -397,14 +401,54 @@ test('neutralRecovery: an unknown email advances to the code step exactly like a
   }
 });
 
-test('neutralRecovery: other errors still show mapError copy, and it is off by default', async () => {
+// P3: neutral recovery is now the default; only an explicit neutralRecovery={false} turns it off.
+test('neutralRecovery: other errors still show mapError copy; on by default, off only when set false', async () => {
   const limited = await recover({ neutralRecovery: true, mapError: webAuthError }, async () => { throw { status: 429, message: 'x' }; });
   assert.equal(colorOf(limited.m.tree, 'Too many tries. Wait a minute.'), 'c.red');
   assert.deepEqual(callsOf(limited.env, 'onRecovery'), []);
   assert.equal(shakeCount(limited.env), 1);
-  const off = await recover({ mapError: webAuthError }, async () => { throw { code: 'otp_disabled', message: 'Signups not allowed for otp' }; });
+  const byDefault = await recover({ mapError: webAuthError }, async () => { throw { code: 'otp_disabled', message: 'Signups not allowed for otp' }; });
+  assert.deepEqual(callsOf(byDefault.env, 'onRecovery'), [['ada@example.com', 'newpassword1']]);
+  assert.equal(shakeCount(byDefault.env), 0);
+  const off = await recover({ neutralRecovery: false, mapError: webAuthError }, async () => { throw { code: 'otp_disabled', message: 'Signups not allowed for otp' }; });
   assert.deepEqual(callsOf(off.env, 'onRecovery'), []);
   assert.equal(colorOf(off.m.tree, 'Something went wrong. Try again.'), 'c.red');
+});
+
+/* ---------------- native defaults: no account-existence oracle (P3) ---------------- */
+
+// What a person sees: every Text with its colour and every Icon with its name and colour.
+const visible = (tree: any) => all(tree).filter((e) => e.type === 'Text' || e.type === 'Icon')
+  .map((e) => e.type === 'Icon' ? ['Icon', e.props.name, e.props.color] : ['Text', textOf(e), [e.props.style].flat(2).find((s: any) => s && 'color' in s)?.color]);
+const outcome = (r: { env: any; m: Mounted }) => ({
+  screen: visible(r.m.tree), button: btn(r.m.tree).props.label, shakes: shakeCount(r.env),
+  onNext: callsOf(r.env, 'onNext'), onRecovery: callsOf(r.env, 'onRecovery'),
+});
+
+test('native recovery: an unknown email and a known one give the identical user-visible result', async () => {
+  const known = outcome(await recover({}));
+  assert.deepEqual(known.onRecovery, [['ada@example.com', 'newpassword1']], 'a known email advances to the code step');
+  for (const e of [{ code: 'user_not_found', message: 'User not found' }, { code: 'otp_disabled', message: 'Signups not allowed for otp' }, new Error('Signups not allowed for otp')]) {
+    assert.deepEqual(outcome(await recover({}, async () => { throw e; })), known);
+  }
+});
+
+test('native sign-up: an existing email and a new one give the identical user-visible result', async () => {
+  const signup = async (impl: () => Promise<unknown>) => {
+    const r = mountAuth('signup');
+    r.env.impl.signUpWithPassword = impl;
+    fillSignup(r.m);
+    await submit(r.m);
+    return outcome(r);
+  };
+  // A new email with confirmation on: no session back, the neutral notice as info.
+  const fresh = await signup(async () => null);
+  assert.ok(fresh.screen.some((s: any) => s[0] === 'Text' && s[1] === SIGNUP_NEUTRAL && s[2] === 'c.green'));
+  assert.equal(fresh.shakes, 0);
+  assert.deepEqual(fresh.onNext, []);
+  for (const e of [new Error('User already registered'), { code: 'user_already_exists', message: 'User already registered' }, { code: 'email_exists', status: 422 }]) {
+    assert.deepEqual(await signup(async () => { throw e; }), fresh);
+  }
 });
 
 /* ---------------- consent ---------------- */

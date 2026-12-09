@@ -28,6 +28,7 @@ const LOC = {
 const ROOT = join(__dirname, '..');
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
 const TIMEOUT = /export const AUTH_TIMEOUT_MESSAGE = '([^']*)'/.exec(read('src/lib/supabase.ts'))![1];
+const SIGNUP_NEUTRAL = 'If this email is new, check your inbox. If you already have an account, sign in or reset your password.';
 
 /* ---------------- harness ---------------- */
 
@@ -324,33 +325,36 @@ test('sign-up: creates the account with trimmed email and name, then continues s
   assert.equal(btn(m.tree).props.label, 'Create account');
 });
 
-test('sign-up: no session back means a confirmation link was sent; it does not continue', async () => {
+// P3: no session back is also what Supabase returns for an existing address when email
+// confirmation is on, so the copy is the neutral sign-up notice, not "we sent a link to X".
+test('sign-up: no session back shows the neutral sign-up notice; it does not continue', async () => {
   const { env, m } = mountAuth('signup');
   env.impl.signUpWithPassword = async () => null;
   type(m, 'Your name', 'Ada');
   type(m, 'Email address', 'ada@example.com');
   type(m, 'Password', 'password1');
   await submit(m);
-  assert.ok(texts(m.tree).includes('We sent a confirmation link to ada@example.com. Tap it, then sign in.'));
+  assert.ok(texts(m.tree).includes(SIGNUP_NEUTRAL));
   assert.deepEqual(callsOf(env, 'onNext'), []);
   type(m, 'Password', 'password12');
-  assert.ok(!texts(m.tree).some((s) => s.startsWith('We sent a confirmation link')), 'typing clears the info line');
+  assert.ok(!texts(m.tree).includes(SIGNUP_NEUTRAL), 'typing clears the info line');
 });
 
-test('sign-up: error copy for existing account, generic failure and timeout', async () => {
-  const run = async (err: any) => {
+// P3: an existing account no longer gets its own error; it gets the neutral notice, as info, no shake.
+test('sign-up: existing account shows the neutral notice; generic failure and timeout copy', async () => {
+  const run = async (err: any, shook = 1) => {
     const { env, m } = mountAuth('signup');
     env.impl.signUpWithPassword = async () => { throw err; };
     type(m, 'Your name', 'Ada');
     type(m, 'Email address', 'ada@example.com');
     type(m, 'Password', 'password1');
     await submit(m);
-    assert.equal(shakes(env).length, 1);
+    assert.equal(shakes(env).length, shook);
     assert.equal(btn(m.tree).props.loading, false);
     return texts(m.tree);
   };
-  assert.ok((await run(new Error('User already registered'))).includes('That email already has an account — sign in instead.'));
-  assert.ok((await run(new Error('ALREADY exists'))).includes('That email already has an account — sign in instead.'));
+  assert.ok((await run(new Error('User already registered'), 0)).includes(SIGNUP_NEUTRAL));
+  assert.ok((await run(new Error('ALREADY exists'), 0)).includes(SIGNUP_NEUTRAL));
   assert.ok((await run(new Error('boom'))).includes('Couldn’t create your account — please try again.'));
   assert.ok((await run({})).includes('Couldn’t create your account — please try again.'));
   assert.ok((await run(new Error(TIMEOUT))).includes(TIMEOUT));
