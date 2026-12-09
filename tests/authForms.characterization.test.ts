@@ -125,7 +125,7 @@ function makeEnv(opts: { reduced?: boolean } = {}) {
   const stubs: Record<string, any> = {
     'src/lib/supabase': {
       sendEmailOtp: supa('sendEmailOtp'), verifyEmailOtp: supa('verifyEmailOtp'), signUpWithPassword: supa('signUpWithPassword'),
-      signInWithPassword: supa('signInWithPassword'), sendPasswordResetOtp: supa('sendPasswordResetOtp'), updatePassword: supa('updatePassword'),
+      signInWithPassword: supa('signInWithPassword'), sendPasswordResetOtp: supa('sendPasswordResetOtp'), updatePassword: supa('updatePassword'), signOutUser: supa('signOutUser'),
       AUTH_TIMEOUT_MESSAGE: TIMEOUT,
     },
     'src/lib/geo': { captureCurrentLocation: () => new Promise(() => {}) },
@@ -613,12 +613,40 @@ test('code: wrong code shows the mismatch copy, clears the field, shakes, does n
   assert.equal(callsOf(env, 'verifyEmailOtp').length, 2, 'retyping six digits verifies again');
 });
 
-test('code: a failed password update after a good code is treated as a mismatch', async () => {
+// Spec change (password-flow honesty, P2): this used to show the code-mismatch copy while the
+// accepted code had already signed the user in. It now says the code was accepted and the
+// password was not saved, keeps the signed-in state explicit, and offers a retry and sign-out.
+test('code: a failed password update after a good code says so, and retries without a new code', async () => {
   const { env, m } = mountCode('newpassword1');
-  env.impl.updatePassword = async () => { throw new Error('weak'); };
+  env.impl.updatePassword = async () => { throw { code: 'weak_password', message: 'Password should be at least 12 characters.' }; };
   codeInput(m).props.onChangeText('123456');
   await m.settle();
-  assert.ok(texts(m.tree).includes('That code didn’t match. Check the digits and try again.'));
+  assert.ok(!texts(m.tree).includes('That code didn’t match. Check the digits and try again.'));
+  assert.ok(texts(m.tree).includes('Code accepted, but your new password could not be saved. That password is too weak. Choose a stronger one.'));
+  assert.deepEqual(named(m.tree, 'Title')[0].props.parts, ['You are signed in.']);
+  assert.deepEqual(callsOf(env, 'onNext'), []);
+  assert.equal(shakes(env).length, 1);
+  env.impl.updatePassword = undefined as any;
+  type(m, 'New password', 'a-much-stronger-password');
+  await btn(m.tree).props.onPress();
+  await m.settle();
+  assert.deepEqual(callsOf(env, 'verifyEmailOtp').length, 1, 'no new code needed');
+  assert.deepEqual(callsOf(env, 'updatePassword'), [['newpassword1'], ['a-much-stronger-password']]);
+  assert.equal(callsOf(env, 'onNext').length, 1);
+});
+
+test('code: after a failed password save, sign out ends the session and returns to the code step', async () => {
+  const { env, m } = mountCode('newpassword1');
+  env.impl.updatePassword = async () => { throw new Error(TIMEOUT); };
+  codeInput(m).props.onChangeText('123456');
+  await m.settle();
+  assert.ok(texts(m.tree).includes('Code accepted, but your new password could not be saved. Check your connection and try again.'));
+  await pressable(m.tree, 'Sign out')!.props.onPress();
+  await m.settle();
+  assert.equal(callsOf(env, 'signOutUser').length, 1);
+  assert.deepEqual(named(m.tree, 'Title')[0].props.parts, ['Check your inbox.']);
+  assert.ok(texts(m.tree).includes('You are signed out and your password was not changed. Resend a code to try again.'));
+  assert.equal(codeInput(m).props.value, '');
   assert.deepEqual(callsOf(env, 'onNext'), []);
 });
 
