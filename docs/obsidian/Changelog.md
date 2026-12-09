@@ -8,6 +8,10 @@ tags: [project/preppa, type/changelog]
 
 # Changelog
 
+## Sign-out and password sign-in fixes (2026-12-09)
+
+Log out now clears the stored session on the phone first and revokes it on the server in the background with the saved token, so a failed or stalled server call can no longer leave the user signed in and a late completion cannot end a newer user's session. One shared identity reset runs on logout, account deletion and the signed-out check (name, avatar, notifications, role flags, orders, addresses; cart, favourites and tip only on logout, deletion, leaving a signed-in user or a different user arriving, and the saved app data records its owner). A session lookup that errors no longer signs anyone out. A reconcile or address load that started before logout is dropped. The device push token is removed before sign-out (native, no permission prompt). Background token refresh restarts on the next sign-in. Password sign-in no longer enforces the 10 character client minimum (only create account and recovery); a recovery code that is accepted while the new password fails to save now says so, offers a retry and a Sign out, and the web sheet no longer closes as if it worked. Native recovery and sign-up no longer reveal whether an email has an account. Known follow-ups: global revoke can end a new session if a stalled revoke lands late, push-token removal can miss its 1.5 second budget on a slow network, other web tabs update on their next reconcile, some store wiring tests still match source text.
+
 ## Cook Agreement rollout gaps (2026-12-09)
 
 Applying the gate notifies every cook who has not accepted, a cycle past its selection deadline is never reopened, and `subscribe-plan` and `subscribe-box` fall back to the old check when the gate is not applied. Order: ship the accept screen, apply the gate, then deploy the changed Edge Functions.
