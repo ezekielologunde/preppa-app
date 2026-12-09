@@ -15,6 +15,7 @@ import { threadUnreadCount, subscribeMyNotifications } from '../lib/messages';
 import { fetchCustomerOrders, fetchOrderStatus, fetchReorderMeals, timeAgo } from '../lib/orders';
 import { getMyKitchen, getKitchenAvailability, setKitchenAvailability } from '../lib/connect';
 import { registerForPushNotifications } from '../lib/push';
+import { namesFromAccount, resetIdentityState, shouldWipeUserScopedData, type IdentityResetReason } from '../lib/identityReset';
 import { setViewerCoords } from '../data/supabaseRepository';
 import { geocodeAddress, type LatLng } from '../lib/geo';
 import { createSavedAddress, deleteSavedAddress, fetchSavedAddresses, updateSavedAddress } from '../lib/addresses';
@@ -245,6 +246,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const hydrated = useRef(false);
+  // The uid whose data the store (and the persisted blob, as `owner`) holds; null for a guest.
+  // Decides when cart, favourites and tip belong to someone else (see identityReset.ts).
+  const lastUidRef = useRef<string | null>(null);
 
   // hydrate
   useEffect(() => {
@@ -268,6 +272,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           if (typeof s.name === 'string') setName(s.name);
           if (typeof s.firstName === 'string') setFirstName(s.firstName);
           if (Array.isArray(s.fav)) setFav(new Set(s.fav));
+          // Whose cart/favourites these are, so a cold start on an expired session still wipes them.
+          if (typeof s.owner === 'string') lastUidRef.current = s.owner;
           // prepperStatus is deliberately NOT hydrated from storage — it's an access
           // gate (My Hub) and must reflect the live session, not a stale cached role.
           // reconcileAccount() sets it authoritatively from the server (see below).
@@ -284,9 +290,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!hydrated.current) return;
     AsyncStorage.setItem(
       LS,
-      JSON.stringify({ onboarded, darkMode, cart, tip, mode, location, coords, country, name, firstName, fav: [...fav], avail }),
+      JSON.stringify({ onboarded, darkMode, cart, tip, mode, location, coords, country, name, firstName, fav: [...fav], avail, owner: lastUidRef.current }),
     ).catch(() => {});
-  }, [onboarded, darkMode, cart, tip, mode, location, coords, country, name, firstName, fav, avail]);
+  }, [onboarded, darkMode, cart, tip, mode, location, coords, country, name, firstName, fav, avail, uid]);
 
   const toast = useCallback((msg: string, icon = 'check', green = false) => {
     const id = toastSeq++;
@@ -352,6 +358,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // ONE reset for logout(), deleteAccount() and reconcile (src/lib/identityReset.ts), so what each
+  // clears cannot drift. Identity and account data always go; cart, favourites and tip go only
+  // when a signed-in person leaves or a different person arrives (a guest's cart survives).
+  const resetIdentity = useCallback((reason: IdentityResetReason, nextUid: string | null) => {
+    const wipeUserScoped = shouldWipeUserScopedData({ reason, prevUid: lastUidRef.current, nextUid });
+    lastUidRef.current = nextUid;
+    ordersRequestSequence.current += 1;
+    resetIdentityState({
+      setUid, setName, setFirstName, setAvatarUrl, setNotifs, setNotificationsLoading, setNotificationsError,
+      setThreadUnread, setPayoutsEnabled, setApprovalNoticePending, setPrepperStatus, setOwnKitchenId,
+      setIsAdmin, setIsPrepPlus, setPrepplusUntil, setOrders, setOrdersError, setOrdersLoading,
+      setAddresses, setAddressId, setAddressesError, setAddressesLoading, setCart, setFav, setTip,
+    }, { wipeUserScoped });
+  }, []);
+
   // --- role / prepper lifecycle -------------------------------------------
   // Reconcile the user's real role/status from the backend so admin gating and
   // prepper approval reflect server truth (not a local flag). Runs after hydrate
@@ -359,6 +380,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const reconcileAccount = useCallback(async () => {
     try {
       const s = await fetchAccountState();
+      const { data: sess } = await supabase.auth.getSession();
+      const nextUid = s.signedIn ? sess.session?.user?.id ?? null : null;
+      if (!nextUid) resetIdentity('reconcile', null);
+      else if (shouldWipeUserScopedData({ reason: 'reconcile', prevUid: lastUidRef.current, nextUid })) resetIdentity('reconcile', nextUid);
+      lastUidRef.current = nextUid;
       setIsAdmin(s.isAdmin);
       // Authoritative: prepperStatus always follows the live session. When signed
       // out, fetchAccountState returns 'none', so a stale cached role can never keep
@@ -370,13 +396,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // PrepPlus entitlement, same never-cached discipline as prepperStatus.
       setIsPrepPlus(s.isPrepPlus);
       setPrepplusUntil(s.prepplusUntil);
-      const { data: sess } = await supabase.auth.getSession();
-      setUid(sess.session?.user?.id ?? null);
+      setUid(nextUid);
       // Account state is now known (signed out included), so route guards may decide.
       setAccountReady(true);
-      if (s.signedIn) {
-        if (s.displayName) setName(s.displayName);
-        if (s.firstName) setFirstName(s.firstName);
+      if (nextUid) {
+        // Unconditional: a new person with no display name must not keep the previous name.
+        const names = namesFromAccount(s);
+        setName(names.name);
+        setFirstName(names.firstName);
         setAvatarUrl(s.avatarUrl); // authoritative — set even when null so a removed photo clears
         setNotificationsLoading(true);
         setNotificationsError('');
@@ -389,21 +416,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         // Fire-and-forget: no-ops on web / before an EAS project is linked, and never
         // throws (see src/lib/push.ts) — safe to leave unawaited here.
         registerForPushNotifications();
-      } else {
-        setAvatarUrl(null);
-        setNotifs([]); // signed out — no notifications
-        setNotificationsLoading(false);
-        setNotificationsError('');
-        setThreadUnread(0);
-        ordersRequestSequence.current += 1;
-        setOrders([]);
-        setOrdersError('');
-        setOrdersLoading(false);
-        setAddresses([]);
-        setAddressId('');
-        setAddressesError('');
-        setAddressesLoading(false);
       }
+      // Signed out: resetIdentity above already cleared identity and account data.
     } catch {
       // transient network/permission issue: keep the last known state. The reconcile has
       // still finished, so guards stop waiting and decide on that state, as they did before.
@@ -414,7 +428,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       } catch { /* no session info: stay on the last known uid */ }
       setAccountReady(true);
     }
-  }, [refreshAddresses, refreshOrders]);
+  }, [refreshAddresses, refreshOrders, resetIdentity]);
 
   // Refresh just the messaging unread count (called after opening/reading a thread).
   const refreshMessaging = useCallback(async () => {
@@ -659,7 +673,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [orders]);
 
   const resetOnboarding = useCallback(() => setOnboardedState(false), []);
-  const logout = useCallback(() => { ordersRequestSequence.current += 1; clearIntent(); dismissSignIn(); void signOutUser({ reconcile: () => { void reconcileAccount(); } }); setPrepperStatus('none'); setOwnKitchenId(null); setIsAdmin(false); setIsPrepPlus(false); setPrepplusUntil(null); setOrders([]); setOrdersError(''); setOrdersLoading(false); setAddresses([]); setAddressId(''); setOnboardedState(false); }, [reconcileAccount]);
+  // Shared-phone privacy: logout clears identity, account data, cart, favourites and tip; it keeps
+  // device preferences (dark mode, area). accountReady stays true so guards do not wait.
+  const clearSignedInState = useCallback(() => {
+    clearIntent();
+    dismissSignIn();
+    resetIdentity('logout', null);
+    setOnboardedState(false);
+  }, [resetIdentity]);
+  // signOutUser runs clearLocal synchronously before its first await, so the UI clears at once;
+  // the server sign-out is not awaited.
+  const logout = useCallback(() => {
+    void signOutUser({ clearLocal: clearSignedInState, reconcile: () => { void reconcileAccount(); } });
+  }, [clearSignedInState, reconcileAccount]);
   const deleteAccount = useCallback(async () => {
     // Apple 5.1.1(v) / Google Play: account-deletion path. Calls the real delete-account edge
     // function FIRST (anonymizes the profile, soft-deletes the auth user so sign-in is
@@ -667,37 +693,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     // Throws (with a specific, user-facing reason) if a cook's kitchen has in-flight orders,
     // an uncashed balance, or active subscribers — the caller must surface that, not swallow it.
     await deleteAccountServerSide();
-    ordersRequestSequence.current += 1;
     clearIntent();
     dismissSignIn();
-    signOutUser();
+    resetIdentity('deleteAccount', null);
+    void signOutUser();
     AsyncStorage.removeItem(LS).catch(() => {});
-    setCart([]);
-    setFav(new Set());
-    setAddresses([]);
-    setAddressId('');
-    setOrders([]);
-    setOrdersError('');
-    setOrdersLoading(false);
-    setTip(2);
     setMode('delivery');
     setLocation(NO_AREA);
     setCoordsState(null); setViewerCoords(null);
     setCountry(null);
-    setName('');
-    setFirstName('');
-    setAvatarUrl(null);
     setDarkModeState(false);
     setAvail(true);
     setAvailLoading(false);
     setAvailError('');
-    setPrepperStatus('none');
-    setOwnKitchenId(null);
-    setIsAdmin(false);
-    setIsPrepPlus(false);
-    setPrepplusUntil(null);
     setOnboardedState(false);
-  }, []);
+  }, [resetIdentity]);
 
   // Persists to kitchens.availability (audit Critical: this used to be local-device-only
   // state, so a prepper's "paused" toggle never actually blocked orders server-side).

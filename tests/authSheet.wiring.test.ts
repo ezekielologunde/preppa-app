@@ -152,13 +152,17 @@ test('AuthSheet uses Modal directly and points at the code-first decision', () =
 test('store logout and deleteAccount clear the intent and close the sheet', () => {
   const src = read('src/store/store.tsx');
   assert.match(src, /import \{ clearIntent, dismissSignIn \} from '\.\.\/lib\/authRequest';/);
-  const logout = src.match(/const logout = useCallback\(\(\) => \{([\s\S]*?)\}, \[\]\);/);
+  // logout clears through clearSignedInState, which signOutUser runs synchronously as clearLocal.
+  const clear = src.match(/const clearSignedInState = useCallback\(\(\) => \{([\s\S]*?)\}, \[resetIdentity\]\);/);
+  assert.ok(clear, 'clearSignedInState not found');
+  assert.match(clear[1], /clearIntent\(\);\s*dismissSignIn\(\);/);
+  const logout = src.match(/const logout = useCallback\(\(\) => \{([\s\S]*?)\}, \[clearSignedInState, reconcileAccount\]\);/);
   assert.ok(logout, 'logout not found');
-  assert.match(logout[1], /clearIntent\(\);\s*dismissSignIn\(\);\s*signOutUser\(\);/);
-  const del = src.match(/const deleteAccount = useCallback\(async \(\) => \{([\s\S]*?)\}, \[\]\);/);
+  assert.match(logout[1], /signOutUser\(\{ clearLocal: clearSignedInState,/);
+  const del = src.match(/const deleteAccount = useCallback\(async \(\) => \{([\s\S]*?)\}, \[resetIdentity\]\);/);
   assert.ok(del, 'deleteAccount not found');
-  // Only once the server delete succeeded, right before the local sign-out.
-  assert.match(del[1], /await deleteAccountServerSide\(\);[\s\S]*?clearIntent\(\);\s*dismissSignIn\(\);\s*signOutUser\(\);/);
+  // Only once the server delete succeeded, before the local sign-out.
+  assert.match(del[1], /await deleteAccountServerSide\(\);[\s\S]*?clearIntent\(\);\s*dismissSignIn\(\);[\s\S]*?signOutUser\(\);/);
 });
 
 test('Onboarding still imports from ./auth/ and passes none of the web-only options', () => {
