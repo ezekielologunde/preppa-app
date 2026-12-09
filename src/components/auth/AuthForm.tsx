@@ -36,13 +36,9 @@ function isNoAccountError(e: unknown): boolean {
 
 // Sign-up's reply whether or not the address already has an account, so it never says which.
 export const SIGNUP_NEUTRAL = 'If this email is new, check your inbox. If you already have an account, sign in or reset your password.';
-// The existing-account errors: the web patterns (webAuthNotice) plus any message saying "already".
-function isAlreadyRegistered(e: unknown): boolean {
-  if (webAuthNotice(e) !== null) return true;
-  const message = e !== null && typeof e === 'object' ? (e as { message?: unknown }).message : undefined;
-  return typeof message === 'string' && message.toLowerCase().includes('already');
-}
-const signupNeutralNotice = (e: unknown) => (isAlreadyRegistered(e) ? SIGNUP_NEUTRAL : null);
+// The existing-account errors: only webAuthNotice's ALREADY_REGISTERED patterns. Any other message
+// that merely says "already" (e.g. "already in progress") is a real failure and keeps its error copy.
+const signupNeutralNotice = (e: unknown) => (webAuthNotice(e) !== null ? SIGNUP_NEUTRAL : null);
 
 // Optional props default to the native behaviour: 8-character passwords, raw messages where they
 // are raw today, no consent row and no account-email callback. Neither step says whether an

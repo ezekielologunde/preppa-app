@@ -354,7 +354,12 @@ test('sign-up: existing account shows the neutral notice; generic failure and ti
     return texts(m.tree);
   };
   assert.ok((await run(new Error('User already registered'), 0)).includes(SIGNUP_NEUTRAL));
-  assert.ok((await run(new Error('ALREADY exists'), 0)).includes(SIGNUP_NEUTRAL));
+  // Only the existing-account patterns are neutral: other messages saying "already" are failures.
+  for (const msg of ['ALREADY exists', 'Signup already in progress']) {
+    const shown = await run(new Error(msg));
+    assert.ok(!shown.includes(SIGNUP_NEUTRAL), `${msg} must not be neutralised`);
+    assert.ok(shown.includes('Couldn’t create your account — please try again.'), msg);
+  }
   assert.ok((await run(new Error('boom'))).includes('Couldn’t create your account — please try again.'));
   assert.ok((await run({})).includes('Couldn’t create your account — please try again.'));
   assert.ok((await run(new Error(TIMEOUT))).includes(TIMEOUT));
