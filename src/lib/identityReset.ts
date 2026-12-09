@@ -24,6 +24,20 @@ export interface IdentityTransition {
   nextUid: string | null;
 }
 
+/**
+ * The identity generation after a reset. logout(), deleteAccount() and any other reset start a
+ * new generation, so a reconcile that started before them knows its answer is about the old
+ * person. The reconcile's own reset keeps the generation: it must not mark its own result stale.
+ */
+export function identityGenerationAfterReset(gen: number, reason: IdentityResetReason): number {
+  return reason === 'reconcile' ? gen : gen + 1;
+}
+
+/** Whether a reconcile that started at generation startedAt may still write to the store. */
+export function reconcileIsCurrent(startedAt: number, current: number): boolean {
+  return startedAt === current;
+}
+
 /** Whether cart, favourites and tip must be wiped for this transition. */
 export function shouldWipeUserScopedData({ reason, prevUid, nextUid }: IdentityTransition): boolean {
   if (reason === 'logout' || reason === 'deleteAccount') return true;

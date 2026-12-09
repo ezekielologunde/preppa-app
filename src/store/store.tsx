@@ -15,7 +15,10 @@ import { threadUnreadCount, subscribeMyNotifications } from '../lib/messages';
 import { fetchCustomerOrders, fetchOrderStatus, fetchReorderMeals, timeAgo } from '../lib/orders';
 import { getMyKitchen, getKitchenAvailability, setKitchenAvailability } from '../lib/connect';
 import { registerForPushNotifications, removePushTokenForSignOut } from '../lib/push';
-import { namesFromAccount, nextUidAfterReconcileError, resetIdentityState, shouldWipeUserScopedData, type IdentityResetReason } from '../lib/identityReset';
+import {
+  identityGenerationAfterReset, namesFromAccount, nextUidAfterReconcileError, reconcileIsCurrent, resetIdentityState,
+  shouldWipeUserScopedData, type IdentityResetReason,
+} from '../lib/identityReset';
 import { setViewerCoords } from '../data/supabaseRepository';
 import { geocodeAddress, type LatLng } from '../lib/geo';
 import { createSavedAddress, deleteSavedAddress, fetchSavedAddresses, updateSavedAddress } from '../lib/addresses';
@@ -249,6 +252,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // The uid whose data the store (and the persisted blob, as `owner`) holds; null for a guest.
   // Decides when cart, favourites and tip belong to someone else (see identityReset.ts).
   const lastUidRef = useRef<string | null>(null);
+  // Bumped by every identity reset except the reconcile's own (identityGenerationAfterReset), so a
+  // reconcile that started before a logout or deleteAccount drops its answer about the old person.
+  const identityGenRef = useRef(0);
 
   // hydrate
   useEffect(() => {
@@ -364,6 +370,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const resetIdentity = useCallback((reason: IdentityResetReason, nextUid: string | null) => {
     const wipeUserScoped = shouldWipeUserScopedData({ reason, prevUid: lastUidRef.current, nextUid });
     lastUidRef.current = nextUid;
+    identityGenRef.current = identityGenerationAfterReset(identityGenRef.current, reason);
     ordersRequestSequence.current += 1;
     resetIdentityState({
       setUid, setName, setFirstName, setAvatarUrl, setNotifs, setNotificationsLoading, setNotificationsError,
@@ -378,9 +385,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // prepper approval reflect server truth (not a local flag). Runs after hydrate
   // and on every auth change. Signed out ⇒ 'none' (no elevated access retained).
   const reconcileAccount = useCallback(async () => {
+    // A logout or deleteAccount while this runs makes its answer stale (it is about the old person):
+    // every write after an await checks current() first.
+    const startedAt = identityGenRef.current;
+    const current = () => reconcileIsCurrent(startedAt, identityGenRef.current);
     try {
       const s = await fetchAccountState();
       const { data: sess } = await supabase.auth.getSession();
+      if (!current()) return;
       const nextUid = s.signedIn ? sess.session?.user?.id ?? null : null;
       if (!nextUid) resetIdentity('reconcile', null);
       else if (shouldWipeUserScopedData({ reason: 'reconcile', prevUid: lastUidRef.current, nextUid })) resetIdentity('reconcile', nextUid);
@@ -407,15 +419,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setAvatarUrl(s.avatarUrl); // authoritative — set even when null so a removed photo clears
         setNotificationsLoading(true);
         setNotificationsError('');
-        try { setNotifs(await fetchNotifications()); }
-        catch (e: any) { setNotificationsError(e?.message || 'Could not load notifications.'); }
-        finally { setNotificationsLoading(false); }
-        try { setThreadUnread(await threadUnreadCount()); } catch { /* keep last */ }
-        await refreshOrders(sess.session?.user?.id);
-        await refreshAddresses();
+        try { const rows = await fetchNotifications(); if (current()) setNotifs(rows); }
+        catch (e: any) { if (current()) setNotificationsError(e?.message || 'Could not load notifications.'); }
+        finally { if (current()) setNotificationsLoading(false); }
+        try { const unread = await threadUnreadCount(); if (current()) setThreadUnread(unread); } catch { /* keep last */ }
+        if (current()) await refreshOrders(sess.session?.user?.id);
+        if (current()) await refreshAddresses();
         // Fire-and-forget: no-ops on web / before an EAS project is linked, and never
-        // throws (see src/lib/push.ts) — safe to leave unawaited here.
-        registerForPushNotifications();
+        // throws (see src/lib/push.ts) — safe to leave unawaited here. Never for a person who left.
+        if (current()) registerForPushNotifications();
       }
       // Signed out: resetIdentity above already cleared identity and account data.
     } catch {
@@ -427,11 +439,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       try {
         const { data: sess, error } = await supabase.auth.getSession();
         const next = nextUidAfterReconcileError({ getSessionResult: { error, session: sess.session }, lastUid });
-        if (next.reset) resetIdentity('reconcile', next.uid);
-        lastUidRef.current = next.uid;
-        setUid(next.uid);
+        if (current()) { // a logout since this reconcile started already decided the uid
+          if (next.reset) resetIdentity('reconcile', next.uid);
+          lastUidRef.current = next.uid;
+          setUid(next.uid);
+        }
       } catch { // getSession threw (e.g. a locked SecureStore): the rule keeps the last known uid
-        setUid(nextUidAfterReconcileError({ getSessionResult: 'threw', lastUid }).uid);
+        if (current()) setUid(nextUidAfterReconcileError({ getSessionResult: 'threw', lastUid }).uid);
       }
       setAccountReady(true);
     }
