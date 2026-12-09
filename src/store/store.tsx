@@ -15,7 +15,7 @@ import { threadUnreadCount, subscribeMyNotifications } from '../lib/messages';
 import { fetchCustomerOrders, fetchOrderStatus, fetchReorderMeals, timeAgo } from '../lib/orders';
 import { getMyKitchen, getKitchenAvailability, setKitchenAvailability } from '../lib/connect';
 import { registerForPushNotifications } from '../lib/push';
-import { namesFromAccount, resetIdentityState, shouldWipeUserScopedData, type IdentityResetReason } from '../lib/identityReset';
+import { namesFromAccount, nextUidAfterReconcileError, resetIdentityState, shouldWipeUserScopedData, type IdentityResetReason } from '../lib/identityReset';
 import { setViewerCoords } from '../data/supabaseRepository';
 import { geocodeAddress, type LatLng } from '../lib/geo';
 import { createSavedAddress, deleteSavedAddress, fetchSavedAddresses, updateSavedAddress } from '../lib/addresses';
@@ -422,10 +422,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // transient network/permission issue: keep the last known state. The reconcile has
       // still finished, so guards stop waiting and decide on that state, as they did before.
       // A session can still exist, so read it (own try/catch) or a signed-in cook looks signed out.
+      // Only a clean "no session" answer signs the store out (nextUidAfterReconcileError).
+      const lastUid = lastUidRef.current;
       try {
-        const { data: sess } = await supabase.auth.getSession();
-        if (sess.session?.user?.id) setUid(sess.session.user.id);
-      } catch { /* no session info: stay on the last known uid */ }
+        const { data: sess, error } = await supabase.auth.getSession();
+        const next = nextUidAfterReconcileError({ getSessionResult: { error, session: sess.session }, lastUid });
+        if (next.reset) resetIdentity('reconcile', next.uid);
+        lastUidRef.current = next.uid;
+        setUid(next.uid);
+      } catch { // getSession threw (e.g. a locked SecureStore): the rule keeps the last known uid
+        setUid(nextUidAfterReconcileError({ getSessionResult: 'threw', lastUid }).uid);
+      }
       setAccountReady(true);
     }
   }, [refreshAddresses, refreshOrders, resetIdentity]);

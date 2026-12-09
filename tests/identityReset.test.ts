@@ -3,7 +3,11 @@
 // survive the reconcile that runs on every foreground.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DEFAULT_TIP, namesFromAccount, resetIdentityState, shouldWipeUserScopedData } from '../src/lib/identityReset';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  DEFAULT_TIP, namesFromAccount, nextUidAfterReconcileError, resetIdentityState, shouldWipeUserScopedData,
+} from '../src/lib/identityReset';
 
 /** Records every setter call, starting from a signed-in person's state. */
 function recorder() {
@@ -82,6 +86,64 @@ test('logout and deleteAccount always wipe, whatever the uids', () => {
     assertIdentityCleared(state);
     assert.deepEqual(state.cart, []);
   }
+});
+
+// The reconcile's failure path (account fetch failed): only a clean "no session" signs out.
+const session = (id: string) => ({ user: { id } });
+
+test('reconcile error: a getSession error keeps the last uid', () => {
+  assert.deepEqual(
+    nextUidAfterReconcileError({ getSessionResult: { error: new Error('storage locked'), session: null }, lastUid: 'user-a' }),
+    { uid: 'user-a', reset: false },
+  );
+});
+
+test('reconcile error: a getSession that threw keeps the last uid', () => {
+  assert.deepEqual(nextUidAfterReconcileError({ getSessionResult: 'threw', lastUid: 'user-a' }), { uid: 'user-a', reset: false });
+});
+
+test('reconcile error: a clean null session clears the uid through the reset', () => {
+  assert.deepEqual(
+    nextUidAfterReconcileError({ getSessionResult: { error: null, session: null }, lastUid: 'user-a' }),
+    { uid: null, reset: true },
+  );
+});
+
+test('reconcile error: the same uid in the session keeps it without a reset', () => {
+  assert.deepEqual(
+    nextUidAfterReconcileError({ getSessionResult: { error: null, session: session('user-a') }, lastUid: 'user-a' }),
+    { uid: 'user-a', reset: false },
+  );
+});
+
+test('reconcile error: a different uid in the session applies the different-person reset', () => {
+  assert.deepEqual(
+    nextUidAfterReconcileError({ getSessionResult: { error: null, session: session('user-b') }, lastUid: 'user-a' }),
+    { uid: 'user-b', reset: true },
+  );
+  // A guest whose session now holds a user keeps the guest cart, as a successful reconcile does.
+  assert.deepEqual(
+    nextUidAfterReconcileError({ getSessionResult: { error: null, session: session('user-b') }, lastUid: null }),
+    { uid: 'user-b', reset: false },
+  );
+});
+
+test('reconcile error: a session with no user id is not a clean signed-out answer', () => {
+  assert.deepEqual(
+    nextUidAfterReconcileError({ getSessionResult: { error: null, session: { user: null } }, lastUid: 'user-a' }),
+    { uid: 'user-a', reset: false },
+  );
+});
+
+test('the store decides the failure-path uid through nextUidAfterReconcileError with getSession\'s error', () => {
+  const store = readFileSync(join(__dirname, '..', 'src/store/store.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const start = store.indexOf('const reconcileAccount = useCallback(');
+  const body = store.slice(start, store.indexOf('}, [refreshAddresses, refreshOrders', start));
+  const tail = body.slice(body.lastIndexOf('    } catch {\n'));
+  assert.match(tail, /const \{ data: sess, error \} = await supabase\.auth\.getSession\(\);/);
+  assert.match(tail, /nextUidAfterReconcileError\(\{ getSessionResult: \{ error, session: sess\.session \}, lastUid \}\)/);
+  assert.match(tail, /if \(next\.reset\) resetIdentity\('reconcile', next\.uid\);/);
+  assert.match(tail, /nextUidAfterReconcileError\(\{ getSessionResult: 'threw', lastUid \}\)/);
 });
 
 test('a null display_name does not inherit the previous name', () => {

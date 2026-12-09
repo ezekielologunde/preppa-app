@@ -32,6 +32,36 @@ export function shouldWipeUserScopedData({ reason, prevUid, nextUid }: IdentityT
   return false; // guest stays guest, same person, or a guest signs in (keeps the guest cart)
 }
 
+/** What the reconcile's failure path read from the stored session: getSession's own answer, or
+ *  'threw' when getSession itself threw (e.g. a locked SecureStore). */
+export type ReconcileSessionRead =
+  | 'threw'
+  | { error: unknown; session: { user?: { id?: string | null } | null } | null };
+
+export interface UidAfterReconcileError {
+  /** The uid the store should hold. */
+  uid: string | null;
+  /** True: apply it through resetIdentity('reconcile', uid) so names and account data clear too. */
+  reset: boolean;
+}
+
+/**
+ * The uid after a reconcile whose account fetch failed. Only a clean answer of "no session"
+ * (getSession succeeded, no error, session null) signs the store out; an error or a throw keeps
+ * the last uid, so a storage hiccup never logs a real user out. A different uid in the session
+ * gets the same different-person reset as a successful reconcile.
+ */
+export function nextUidAfterReconcileError({ getSessionResult, lastUid }: {
+  getSessionResult: ReconcileSessionRead;
+  lastUid: string | null;
+}): UidAfterReconcileError {
+  if (getSessionResult === 'threw' || getSessionResult.error) return { uid: lastUid, reset: false };
+  if (getSessionResult.session === null) return { uid: null, reset: true };
+  const sessionUid = getSessionResult.session.user?.id;
+  if (!sessionUid) return { uid: lastUid, reset: false }; // a session without a user is not a clean "signed out"
+  return { uid: sessionUid, reset: shouldWipeUserScopedData({ reason: 'reconcile', prevUid: lastUid, nextUid: sessionUid }) };
+}
+
 /** The names the store shows for a signed-in account: the server's values, empty when unset,
  *  so a new person with no display name never inherits the previous person's name. */
 export function namesFromAccount(s: { displayName: string | null; firstName: string | null }): { name: string; firstName: string } {
