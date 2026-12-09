@@ -25,12 +25,15 @@ export interface IdentityTransition {
 }
 
 /**
- * The identity generation after a reset. logout(), deleteAccount() and any other reset start a
- * new generation, so a reconcile that started before them knows its answer is about the old
- * person. The reconcile's own reset keeps the generation: it must not mark its own result stale.
+ * The identity generation after a reset. logout(), deleteAccount() and any reset that changes the
+ * uid (a reconcile that signs the store out or swaps the person included) start a new generation,
+ * so a reconcile that started before it knows its answer is about the old person. A reconcile
+ * reset that keeps the uid keeps the generation: it must not mark its own result stale. The
+ * reconcile that changed the uid adopts the new generation itself (store.tsx reconcileAccount).
  */
-export function identityGenerationAfterReset(gen: number, reason: IdentityResetReason): number {
-  return reason === 'reconcile' ? gen : gen + 1;
+export function identityGenerationAfterReset(gen: number, { reason, prevUid, nextUid }: IdentityTransition): number {
+  if (reason === 'reconcile' && prevUid === nextUid) return gen;
+  return gen + 1;
 }
 
 /** Whether a reconcile that started at generation startedAt may still write to the store. */

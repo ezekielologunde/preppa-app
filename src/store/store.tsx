@@ -252,8 +252,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // The uid whose data the store (and the persisted blob, as `owner`) holds; null for a guest.
   // Decides when cart, favourites and tip belong to someone else (see identityReset.ts).
   const lastUidRef = useRef<string | null>(null);
-  // Bumped by every identity reset except the reconcile's own (identityGenerationAfterReset), so a
-  // reconcile that started before a logout or deleteAccount drops its answer about the old person.
+  // Bumped by every identity reset except a reconcile's that keeps the uid (identityGenerationAfterReset),
+  // so a reconcile that started before a logout, deleteAccount or a uid change drops its stale answer.
   const identityGenRef = useRef(0);
 
   // hydrate
@@ -370,9 +370,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // clears cannot drift. Identity and account data always go; cart, favourites and tip go only
   // when a signed-in person leaves or a different person arrives (a guest's cart survives).
   const resetIdentity = useCallback((reason: IdentityResetReason, nextUid: string | null) => {
-    const wipeUserScoped = shouldWipeUserScopedData({ reason, prevUid: lastUidRef.current, nextUid });
+    const prevUid = lastUidRef.current;
+    const wipeUserScoped = shouldWipeUserScopedData({ reason, prevUid, nextUid });
     lastUidRef.current = nextUid;
-    identityGenRef.current = identityGenerationAfterReset(identityGenRef.current, reason);
+    identityGenRef.current = identityGenerationAfterReset(identityGenRef.current, { reason, prevUid, nextUid });
     ordersRequestSequence.current += 1;
     resetIdentityState({
       setUid, setName, setFirstName, setAvatarUrl, setNotifs, setNotificationsLoading, setNotificationsError,
@@ -389,7 +390,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const reconcileAccount = useCallback(async () => {
     // A logout or deleteAccount while this runs makes its answer stale (it is about the old person):
     // every write after an await checks current() first.
-    const startedAt = identityGenRef.current;
+    let startedAt = identityGenRef.current;
     const current = () => reconcileIsCurrent(startedAt, identityGenRef.current);
     try {
       const s = await fetchAccountState();
@@ -399,6 +400,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // failure path below keeps the last uid instead of signing out and wiping the cart.
       const { uid: nextUid, reset } = identityAfterAccountFetch({ signedIn: s.signedIn, sessionRead, lastUid: lastUidRef.current });
       if (reset) resetIdentity('reconcile', nextUid);
+      // A uid change starts a new generation; this reconcile caused it, so it stays current.
+      if (reset) startedAt = identityGenRef.current;
       lastUidRef.current = nextUid;
       setIsAdmin(s.isAdmin);
       // Authoritative: prepperStatus always follows the live session. When signed

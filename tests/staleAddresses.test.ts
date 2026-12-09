@@ -18,7 +18,7 @@ test('rows that arrive after a logout are stale', async () => {
   let gen = 0;
   const fetch = deferred<string[]>();
   const pending = loadForCurrentIdentity(() => gen, () => fetch.promise);
-  gen = identityGenerationAfterReset(gen, 'logout');
+  gen = identityGenerationAfterReset(gen, { reason: 'logout', prevUid: 'user-a', nextUid: null });
   fetch.resolve(['user-a home']);
   assert.deepEqual(await pending, { status: 'stale' });
 });
@@ -27,7 +27,7 @@ test('a failure that arrives after a deleteAccount is stale too', async () => {
   let gen = 4;
   const fetch = deferred<string[]>();
   const pending = loadForCurrentIdentity(() => gen, () => fetch.promise);
-  gen = identityGenerationAfterReset(gen, 'deleteAccount');
+  gen = identityGenerationAfterReset(gen, { reason: 'deleteAccount', prevUid: 'user-a', nextUid: null });
   fetch.reject(new Error('offline'));
   assert.deepEqual(await pending, { status: 'stale' });
 });
@@ -39,7 +39,7 @@ test('with no reset in between, the rows or the failure are reported', async () 
   // The reconcile's own reset keeps the generation, so its own address load still applies.
   const fetch = deferred<string[]>();
   const pending = loadForCurrentIdentity(() => gen, () => fetch.promise);
-  gen = identityGenerationAfterReset(gen, 'reconcile');
+  gen = identityGenerationAfterReset(gen, { reason: 'reconcile', prevUid: 'user-a', nextUid: 'user-a' });
   fetch.resolve(['home']);
   assert.deepEqual(await pending, { status: 'ok', value: ['home'] });
 });

@@ -7,17 +7,35 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { identityGenerationAfterReset, reconcileIsCurrent, type IdentityResetReason } from '../src/lib/identityReset';
 
-test('the reconcile\'s own reset does not start a new generation', () => {
-  assert.equal(identityGenerationAfterReset(0, 'reconcile'), 0);
-  assert.equal(identityGenerationAfterReset(7, 'reconcile'), 7);
+test('a reconcile reset that keeps the uid does not start a new generation', () => {
+  assert.equal(identityGenerationAfterReset(0, { reason: 'reconcile', prevUid: null, nextUid: null }), 0);
+  assert.equal(identityGenerationAfterReset(7, { reason: 'reconcile', prevUid: 'user-a', nextUid: 'user-a' }), 7);
+});
+
+test('a reconcile reset that changes the uid starts a new generation', () => {
+  assert.equal(identityGenerationAfterReset(0, { reason: 'reconcile', prevUid: 'user-a', nextUid: null }), 1, 'signed out');
+  assert.equal(identityGenerationAfterReset(7, { reason: 'reconcile', prevUid: 'user-a', nextUid: 'user-b' }), 8, 'swapped');
+  assert.equal(identityGenerationAfterReset(3, { reason: 'reconcile', prevUid: null, nextUid: 'user-a' }), 4, 'signed in');
 });
 
 test('logout, deleteAccount and every other reset reason start a new generation', () => {
   const others: IdentityResetReason[] = ['logout', 'deleteAccount'];
   for (const reason of others) {
-    assert.equal(identityGenerationAfterReset(0, reason), 1, reason);
-    assert.equal(identityGenerationAfterReset(41, reason), 42, reason);
+    assert.equal(identityGenerationAfterReset(0, { reason, prevUid: 'user-a', nextUid: null }), 1, reason);
+    assert.equal(identityGenerationAfterReset(41, { reason, prevUid: 'user-a', nextUid: null }), 42, reason);
+    // Even with nothing loaded (same uid either side), a logout still invalidates what is in flight.
+    assert.equal(identityGenerationAfterReset(5, { reason, prevUid: null, nextUid: null }), 6, `${reason} without a uid`);
   }
+});
+
+test('a reconcile that read the OLD session inside the sign-out window goes stale when a later reconcile signs the store out', () => {
+  let gen = 0;
+  const lateOld = gen; // started inside the sign-out window, reads user-a's session (no reset: same uid)
+  gen = identityGenerationAfterReset(gen, { reason: 'reconcile', prevUid: 'user-a', nextUid: 'user-a' });
+  assert.equal(reconcileIsCurrent(lateOld, gen), true, 'its own same-uid answer is still current');
+  // The post-removal reconcile resets to signed out.
+  gen = identityGenerationAfterReset(gen, { reason: 'reconcile', prevUid: 'user-a', nextUid: null });
+  assert.equal(reconcileIsCurrent(lateOld, gen), false, 'notifications, orders, addresses and push for user-a are dropped');
 });
 
 test('a reconcile result started at generation N is ignored at N+1 and applied at N', () => {
@@ -27,10 +45,11 @@ test('a reconcile result started at generation N is ignored at N+1 and applied a
 
 test('a reconcile in flight across a logout goes stale; one across its own reset does not', () => {
   let gen = 0;
-  const startedAt = gen; // reconcile starts while user-a is signed in
-  gen = identityGenerationAfterReset(gen, 'reconcile'); // e.g. a person-change reset inside a reconcile
+  let startedAt = gen; // reconcile starts while user-a is signed in
+  gen = identityGenerationAfterReset(gen, { reason: 'reconcile', prevUid: null, nextUid: 'user-a' }); // its own person-change reset
+  startedAt = gen; // the reconcile adopts the generation its own reset started
   assert.equal(reconcileIsCurrent(startedAt, gen), true);
-  gen = identityGenerationAfterReset(gen, 'logout'); // user-a signs out before the reconcile finishes
+  gen = identityGenerationAfterReset(gen, { reason: 'logout', prevUid: 'user-a', nextUid: null }); // user-a signs out before the reconcile finishes
   assert.equal(reconcileIsCurrent(startedAt, gen), false);
   const after = gen; // the reconcile that logout triggers starts in the new generation
   assert.equal(reconcileIsCurrent(after, gen), true);
@@ -64,12 +83,24 @@ test('resetIdentity moves the generation through identityGenerationAfterReset', 
   const start = src.indexOf('const resetIdentity = useCallback(');
   assert.ok(start >= 0, 'resetIdentity not found in the store');
   const body = src.slice(start, src.indexOf('}, []);', start));
-  assert.match(body, /identityGenRef\.current = identityGenerationAfterReset\(identityGenRef\.current, reason\);/);
+  assert.match(body, /identityGenRef\.current = identityGenerationAfterReset\(identityGenRef\.current, \{ reason, prevUid, nextUid \}\);/);
+  // prevUid is the uid before this reset, read before lastUidRef moves.
+  const prevAt = body.indexOf('const prevUid = lastUidRef.current;');
+  assert.ok(prevAt >= 0 && prevAt < body.indexOf('lastUidRef.current = nextUid;'), 'prevUid must be read before lastUidRef moves');
+});
+
+test('reconcileAccount adopts the generation its own reset started, before any later write', () => {
+  const body = reconcileBody(store());
+  const resetAt = body.indexOf("resetIdentity('reconcile', nextUid);");
+  const adoptAt = body.indexOf('startedAt = identityGenRef.current;', resetAt);
+  assert.ok(resetAt >= 0 && adoptAt > resetAt, 'startedAt must be re-read right after the reconcile\'s own reset');
+  assert.equal(body.slice(resetAt, adoptAt).includes('await'), false, 'no await between the reset and the adoption');
+  assert.ok(adoptAt < body.indexOf('setUid(nextUid)'), 'adopted before the writes that follow');
 });
 
 test('reconcileAccount captures the generation first and drops a stale answer before any write', () => {
   const body = reconcileBody(store());
-  const capturedAt = body.indexOf('const startedAt = identityGenRef.current;');
+  const capturedAt = body.indexOf('let startedAt = identityGenRef.current;');
   assert.ok(capturedAt >= 0 && capturedAt < body.indexOf('await fetchAccountState()'), 'generation must be captured before the first await');
   assert.match(body, /const current = \(\) => reconcileIsCurrent\(startedAt, identityGenRef\.current\);/);
   const readAt = body.indexOf('await supabase.auth.getSession();');
