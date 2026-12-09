@@ -659,7 +659,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [orders]);
 
   const resetOnboarding = useCallback(() => setOnboardedState(false), []);
-  const logout = useCallback(() => { ordersRequestSequence.current += 1; clearIntent(); dismissSignIn(); signOutUser(); setPrepperStatus('none'); setOwnKitchenId(null); setIsAdmin(false); setIsPrepPlus(false); setPrepplusUntil(null); setOrders([]); setOrdersError(''); setOrdersLoading(false); setAddresses([]); setAddressId(''); setOnboardedState(false); }, []);
+  const logout = useCallback(() => { ordersRequestSequence.current += 1; clearIntent(); dismissSignIn(); void signOutUser({ reconcile: () => { void reconcileAccount(); } }); setPrepperStatus('none'); setOwnKitchenId(null); setIsAdmin(false); setIsPrepPlus(false); setPrepplusUntil(null); setOrders([]); setOrdersError(''); setOrdersLoading(false); setAddresses([]); setAddressId(''); setOnboardedState(false); }, [reconcileAccount]);
   const deleteAccount = useCallback(async () => {
     // Apple 5.1.1(v) / Google Play: account-deletion path. Calls the real delete-account edge
     // function FIRST (anonymizes the profile, soft-deletes the auth user so sign-in is

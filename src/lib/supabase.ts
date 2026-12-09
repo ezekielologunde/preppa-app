@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { geocodeAddress } from './geo';
 import { authStorage } from './authStorage';
+import { authStorageKeyFor, runSignOut, type SignOutResult } from './signOutCore';
 
 /**
  * Supabase + Stripe connection for real card payments (LIVE mode).
@@ -48,11 +49,15 @@ export function assertLiveMoneyAllowed(): void {
 // src/lib/payments.ts.
 export const APPLE_PAY_MERCHANT_ID = process.env.EXPO_PUBLIC_APPLE_PAY_MERCHANT_ID || '';
 
+export const AUTH_STORAGE_KEY = authStorageKeyFor(SUPABASE_URL);
+
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON, {
   // detectSessionInUrl is OFF: login is email-OTP only, which never uses URL tokens.
   // (It was briefly enabled for Google OAuth, but that flow broke on the Expo-web SPA
   // — "OAuth state parameter missing" — so it's disabled until OAuth is done correctly.)
-  auth: { storage: authStorage as any, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false },
+  // storageKey is the supabase-js default for this URL, set explicitly so sign-out can remove the
+  // stored session itself when the server call fails (see src/lib/signOutCore.ts).
+  auth: { storage: authStorage as any, storageKey: AUTH_STORAGE_KEY, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false },
 });
 
 /** Preserve the JSON error returned by an Edge Function on non-2xx responses. */
@@ -161,13 +166,20 @@ export async function updatePassword(password: string) {
   if (error) throw error;
 }
 
-/** Sign the current user out of Supabase (clears the persisted session). */
-export async function signOutUser() {
-  try {
-    await supabase.auth.signOut();
-  } catch {
-    // best-effort; local state is cleared by the caller regardless
-  }
+/**
+ * Sign the current user out. `clearLocal` runs first and synchronously; the server sign-out runs
+ * under a timeout, and when it fails or stalls the stored session is removed on this device
+ * anyway and `reconcile` re-reads account state. Never rejects; do not await it on the UI path.
+ */
+export function signOutUser(opts: { clearLocal?: () => void; reconcile?: () => unknown } = {}): Promise<SignOutResult> {
+  return runSignOut({
+    clearLocal: opts.clearLocal,
+    reconcile: opts.reconcile,
+    serverSignOut: () => supabase.auth.signOut(),
+    storage: authStorage,
+    storageKey: AUTH_STORAGE_KEY,
+    stopAutoRefresh: () => supabase.auth.stopAutoRefresh(),
+  });
 }
 
 /**
