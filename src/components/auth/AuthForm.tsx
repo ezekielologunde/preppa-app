@@ -6,6 +6,7 @@ import { Btn } from '../../ui/primitives';
 import { useC } from '../../theme/ThemeContext';
 import { type, radius } from '../../theme/theme';
 import { Title, Lead, useShake } from './authUi';
+import { passwordTooShort } from '../../lib/passwordFlow';
 
 export type ConsentMode = 'none' | 'notice' | 'checkbox';
 export type ConsentOption = { mode: ConsentMode; checked: boolean; onChange: (v: boolean) => void };
@@ -86,7 +87,7 @@ export function Auth({ mode, onNext, onRecovery, passwordMin = 8, mapError, mapN
     const nm = fullName.trim();
     if (!recovering && mode === 'signup' && nm.length < 2) { setErr('Please enter your name.'); shake.fire(); return; }
     if (!validEmail) { setErr('That doesn’t look like an email \u2014 check for typos.'); shake.fire(); return; }
-    if (password.length < passwordMin) { setErr(`Use a password of at least ${passwordMin} characters.`); shake.fire(); return; }
+    if (passwordTooShort(recovering ? 'recovery' : mode, password, passwordMin)) { setErr(`Use a password of at least ${passwordMin} characters.`); shake.fire(); return; }
     if (!recovering && consentMissing) { setErr(CONSENT_REQUIRED); shake.fire(); return; }
     tellAccountEmail(addr.toLowerCase());
     setErr(null); setInfo(null); setBusy(true);

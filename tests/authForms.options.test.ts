@@ -221,6 +221,18 @@ test('passwordMin 10 also applies to the recovery password', async () => {
   assert.deepEqual(callsOf(env, 'sendPasswordResetOtp'), []);
 });
 
+test('passwordMin 10: sign-in never applies it, a 9-character existing password reaches the server', async () => {
+  for (const pw of ['123456789', 'short']) {
+    const { env, m } = mountAuth('signin', { passwordMin: WEB_PASSWORD_MIN });
+    type(m, 'Email address', 'ada@example.com');
+    type(m, 'Password', pw);
+    await submit(m);
+    assert.ok(!texts(m.tree).includes('Use a password of at least 10 characters.'), pw);
+    assert.deepEqual(callsOf(env, 'signInWithPassword'), [['ada@example.com', pw]]);
+    assert.deepEqual(callsOf(env, 'onNext'), [['ada@example.com', true]]);
+  }
+});
+
 test('defaults: 8-character minimum, 8 accepted, no consent row', async () => {
   const { env, m } = mountAuth('signup');
   assert.equal(input(m.tree, 'Password')!.props.placeholder, 'At least 8 characters');
