@@ -525,7 +525,7 @@ test('email code: failure shows the raw error message, or a fallback when there 
 /* ---------------- Code step ---------------- */
 
 function mountCode(newPassword?: string, env = makeEnv()) {
-  const props = { email: 'ada@example.com', newPassword, onNext: () => env.calls.push(['onNext', []]) };
+  const props = { email: 'ada@example.com', newPassword, onNext: () => env.calls.push(['onNext', []]), onSignOut: () => env.calls.push(['onSignOut', []]) };
   return { env, m: new Mounted(env, env.get(LOC.code, 'Code'), props) };
 }
 const codeInput = (m: Mounted) => input(m.tree, 'Six digit verification code')!;
@@ -647,7 +647,9 @@ test('code: after a failed password save, sign out ends the session and returns 
   assert.ok(texts(m.tree).includes('Code accepted, but your new password could not be saved. Check your connection and try again.'));
   await pressable(m.tree, 'Sign out')!.props.onPress();
   await m.settle();
-  assert.equal(callsOf(env, 'signOutUser').length, 1);
+  // Spec change (D5): the button goes through the store's logout() (onSignOut), never signOutUser.
+  assert.equal(callsOf(env, 'onSignOut').length, 1);
+  assert.equal(callsOf(env, 'signOutUser').length, 0);
   assert.deepEqual(named(m.tree, 'Title')[0].props.parts, ['Check your inbox.']);
   assert.ok(texts(m.tree).includes('You are signed out and your password was not changed. Resend a code to try again.'));
   assert.equal(codeInput(m).props.value, '');

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { sendEmailOtp, verifyEmailOtp, sendPasswordResetOtp, updatePassword, signOutUser, AUTH_TIMEOUT_MESSAGE } from '../../lib/supabase';
+import { sendEmailOtp, verifyEmailOtp, sendPasswordResetOtp, updatePassword, AUTH_TIMEOUT_MESSAGE } from '../../lib/supabase';
 import { passwordSaveReason, passwordNotSavedMessage, recoveryErrorMessage, type PasswordSaveReason } from '../../lib/passwordFlow';
 import { Btn } from '../../ui/primitives';
 import { Icon } from '../../ui/Icon';
@@ -9,9 +9,12 @@ import { type, radius, FILL } from '../../theme/theme';
 import { Spinner, Title, Lead, useShake } from './authUi';
 
 // Optional props default to the native behaviour: a 24 second resend cooldown and today's copy.
-export function Code({ email, onNext, newPassword, resendCooldownSec = 24, mapError }: {
+export function Code({ email, onNext, onSignOut, newPassword, resendCooldownSec = 24, mapError }: {
   email: string;
   onNext: () => void;
+  /** The store's logout(): clears the signed-in state, removes this device's push token and the
+   *  session. Required so the recovery "Sign out" never bypasses it. */
+  onSignOut: () => void;
   newPassword?: string;
   resendCooldownSec?: number;
   mapError?: (err: unknown, ctx?: 'auth' | 'code') => string;
@@ -97,11 +100,9 @@ export function Code({ email, onNext, newPassword, resendCooldownSec = 24, mapEr
     }
   };
   // Leave without a password change: end the session the accepted code opened.
-  const signOut = async () => {
+  const signOut = () => {
     if (saving) return;
-    setSaving(true);
-    await signOutUser();
-    setSaving(false);
+    onSignOut();
     setSaveFailed(null);
     setCode('');
     setNotice('You are signed out and your password was not changed. Resend a code to try again.');
