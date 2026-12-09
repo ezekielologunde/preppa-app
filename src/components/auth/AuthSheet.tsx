@@ -34,7 +34,7 @@ function stillInDocument(el: Focusable): boolean {
   return typeof document !== 'undefined' && document.contains(el as unknown as Node);
 }
 
-export function AuthSheet({ visible, title, success, onDismiss, onAccountEmail, onSignedIn }: {
+export function AuthSheet({ visible, title, success, onDismiss, onAccountEmail, onSignedIn, onSignOut }: {
   visible: boolean;
   title: string;
   /** The host has seen the sign-in and is about to close: show the success state. */
@@ -44,6 +44,8 @@ export function AuthSheet({ visible, title, success, onDismiss, onAccountEmail, 
   onAccountEmail: (email: string) => void;
   /** A form finished a sign-in (password, sign-up with a session, or a verified code). */
   onSignedIn: () => void;
+  /** The store's logout(), for the recovery form's "Sign out". */
+  onSignOut: () => void;
 }) {
   const c = useC();
   const insets = useSafeAreaInsets();
@@ -147,6 +149,7 @@ export function AuthSheet({ visible, title, success, onDismiss, onAccountEmail, 
         email={email}
         newPassword={shown === 'recover' && recoveryPassword ? recoveryPassword : undefined}
         onNext={onCodeNext}
+        onSignOut={onSignOut}
         resendCooldownSec={WEB_RESEND_COOLDOWN_SEC}
         mapError={mapError}
       />

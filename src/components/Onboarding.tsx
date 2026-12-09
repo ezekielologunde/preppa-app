@@ -208,7 +208,7 @@ function Finish({ onDone }: { onDone: () => void }) {
 
 export function OnboardingFlow() {
   const c = useC();
-  const { setOnboarded, coords, setLocation, setCoords, setCountry } = useStore();
+  const { setOnboarded, coords, setLocation, setCoords, setCountry, logout } = useStore();
   // Assistive: the moment the user starts signing in, quietly resolve their location in the
   // background so the app lands already location-aware (nearby cooks, distances) with no
   // separate "set your location" step. Fire-and-forget; runs once; silent on denial.
@@ -251,7 +251,7 @@ export function OnboardingFlow() {
         <Animated.View style={{ flex: 1, opacity: fade, transform: [{ translateY: slide }] }}>
           {step === 'welcome' && <Welcome go={(s, m) => { setMode(m); setStep(s); prefetchContext(); }} />}
           {step === 'auth' && <Auth mode={mode} onNext={(e, authed) => { setRecoveryPassword(''); setEmail(e); setStep(authed ? (mode === 'signin' ? 'finish' : 'goal') : 'code'); }} onRecovery={(e, p) => { setEmail(e); setRecoveryPassword(p); setStep('code'); }} />}
-          {step === 'code' && <Code email={email} newPassword={recoveryPassword || undefined} onNext={() => setStep(mode === 'signin' ? 'finish' : 'goal')} />}
+          {step === 'code' && <Code email={email} newPassword={recoveryPassword || undefined} onNext={() => setStep(mode === 'signin' ? 'finish' : 'goal')} onSignOut={logout} />}
           {step === 'goal' && <Goal onNext={() => setStep('cuisine')} />}
           {step === 'cuisine' && <Cuisine onNext={() => setStep('finish')} />}
           {step === 'finish' && <Finish onDone={() => setOnboarded(true)} />}

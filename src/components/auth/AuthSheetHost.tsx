@@ -63,7 +63,7 @@ function WebAuthSheetHost() {
   // A new state object per request (see isSameOpenRequest), so it doubles as the request identity.
   const sheet = useSyncExternalStore(subscribe, getSignInState, getSignInState);
   const pathname = usePathname();
-  const { signedIn, reconcileAccount } = useStore();
+  const { signedIn, reconcileAccount, logout } = useStore();
   // The request the success state belongs to, so a later request never renders it, even for a frame.
   const [successFor, setSuccessFor] = useState<SignInState | null>(null);
   // Only the account key is kept, never the email, password, tokens or cart.
@@ -229,6 +229,7 @@ function WebAuthSheetHost() {
       onDismiss={onDismiss}
       onAccountEmail={onAccountEmail}
       onSignedIn={onFormSignedIn}
+      onSignOut={logout}
     />
   );
 }
