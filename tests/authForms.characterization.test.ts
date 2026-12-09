@@ -28,6 +28,7 @@ const LOC = {
 const ROOT = join(__dirname, '..');
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
 const TIMEOUT = /export const AUTH_TIMEOUT_MESSAGE = '([^']*)'/.exec(read('src/lib/supabase.ts'))![1];
+const SIGNUP_NEUTRAL = 'If this email is new, check your inbox. If you already have an account, sign in or reset your password.';
 
 /* ---------------- harness ---------------- */
 
@@ -125,7 +126,7 @@ function makeEnv(opts: { reduced?: boolean } = {}) {
   const stubs: Record<string, any> = {
     'src/lib/supabase': {
       sendEmailOtp: supa('sendEmailOtp'), verifyEmailOtp: supa('verifyEmailOtp'), signUpWithPassword: supa('signUpWithPassword'),
-      signInWithPassword: supa('signInWithPassword'), sendPasswordResetOtp: supa('sendPasswordResetOtp'), updatePassword: supa('updatePassword'),
+      signInWithPassword: supa('signInWithPassword'), sendPasswordResetOtp: supa('sendPasswordResetOtp'), updatePassword: supa('updatePassword'), signOutUser: supa('signOutUser'),
       AUTH_TIMEOUT_MESSAGE: TIMEOUT,
     },
     'src/lib/geo': { captureCurrentLocation: () => new Promise(() => {}) },
@@ -324,33 +325,36 @@ test('sign-up: creates the account with trimmed email and name, then continues s
   assert.equal(btn(m.tree).props.label, 'Create account');
 });
 
-test('sign-up: no session back means a confirmation link was sent; it does not continue', async () => {
+// P3: no session back is also what Supabase returns for an existing address when email
+// confirmation is on, so the copy is the neutral sign-up notice, not "we sent a link to X".
+test('sign-up: no session back shows the neutral sign-up notice; it does not continue', async () => {
   const { env, m } = mountAuth('signup');
   env.impl.signUpWithPassword = async () => null;
   type(m, 'Your name', 'Ada');
   type(m, 'Email address', 'ada@example.com');
   type(m, 'Password', 'password1');
   await submit(m);
-  assert.ok(texts(m.tree).includes('We sent a confirmation link to ada@example.com. Tap it, then sign in.'));
+  assert.ok(texts(m.tree).includes(SIGNUP_NEUTRAL));
   assert.deepEqual(callsOf(env, 'onNext'), []);
   type(m, 'Password', 'password12');
-  assert.ok(!texts(m.tree).some((s) => s.startsWith('We sent a confirmation link')), 'typing clears the info line');
+  assert.ok(!texts(m.tree).includes(SIGNUP_NEUTRAL), 'typing clears the info line');
 });
 
-test('sign-up: error copy for existing account, generic failure and timeout', async () => {
-  const run = async (err: any) => {
+// P3: an existing account no longer gets its own error; it gets the neutral notice, as info, no shake.
+test('sign-up: existing account shows the neutral notice; generic failure and timeout copy', async () => {
+  const run = async (err: any, shook = 1) => {
     const { env, m } = mountAuth('signup');
     env.impl.signUpWithPassword = async () => { throw err; };
     type(m, 'Your name', 'Ada');
     type(m, 'Email address', 'ada@example.com');
     type(m, 'Password', 'password1');
     await submit(m);
-    assert.equal(shakes(env).length, 1);
+    assert.equal(shakes(env).length, shook);
     assert.equal(btn(m.tree).props.loading, false);
     return texts(m.tree);
   };
-  assert.ok((await run(new Error('User already registered'))).includes('That email already has an account — sign in instead.'));
-  assert.ok((await run(new Error('ALREADY exists'))).includes('That email already has an account — sign in instead.'));
+  assert.ok((await run(new Error('User already registered'), 0)).includes(SIGNUP_NEUTRAL));
+  assert.ok((await run(new Error('ALREADY exists'), 0)).includes(SIGNUP_NEUTRAL));
   assert.ok((await run(new Error('boom'))).includes('Couldn’t create your account — please try again.'));
   assert.ok((await run({})).includes('Couldn’t create your account — please try again.'));
   assert.ok((await run(new Error(TIMEOUT))).includes(TIMEOUT));
@@ -613,12 +617,40 @@ test('code: wrong code shows the mismatch copy, clears the field, shakes, does n
   assert.equal(callsOf(env, 'verifyEmailOtp').length, 2, 'retyping six digits verifies again');
 });
 
-test('code: a failed password update after a good code is treated as a mismatch', async () => {
+// Spec change (password-flow honesty, P2): this used to show the code-mismatch copy while the
+// accepted code had already signed the user in. It now says the code was accepted and the
+// password was not saved, keeps the signed-in state explicit, and offers a retry and sign-out.
+test('code: a failed password update after a good code says so, and retries without a new code', async () => {
   const { env, m } = mountCode('newpassword1');
-  env.impl.updatePassword = async () => { throw new Error('weak'); };
+  env.impl.updatePassword = async () => { throw { code: 'weak_password', message: 'Password should be at least 12 characters.' }; };
   codeInput(m).props.onChangeText('123456');
   await m.settle();
-  assert.ok(texts(m.tree).includes('That code didn’t match. Check the digits and try again.'));
+  assert.ok(!texts(m.tree).includes('That code didn’t match. Check the digits and try again.'));
+  assert.ok(texts(m.tree).includes('Code accepted, but your new password could not be saved. That password is too weak. Choose a stronger one.'));
+  assert.deepEqual(named(m.tree, 'Title')[0].props.parts, ['You are signed in.']);
+  assert.deepEqual(callsOf(env, 'onNext'), []);
+  assert.equal(shakes(env).length, 1);
+  env.impl.updatePassword = undefined as any;
+  type(m, 'New password', 'a-much-stronger-password');
+  await btn(m.tree).props.onPress();
+  await m.settle();
+  assert.deepEqual(callsOf(env, 'verifyEmailOtp').length, 1, 'no new code needed');
+  assert.deepEqual(callsOf(env, 'updatePassword'), [['newpassword1'], ['a-much-stronger-password']]);
+  assert.equal(callsOf(env, 'onNext').length, 1);
+});
+
+test('code: after a failed password save, sign out ends the session and returns to the code step', async () => {
+  const { env, m } = mountCode('newpassword1');
+  env.impl.updatePassword = async () => { throw new Error(TIMEOUT); };
+  codeInput(m).props.onChangeText('123456');
+  await m.settle();
+  assert.ok(texts(m.tree).includes('Code accepted, but your new password could not be saved. Check your connection and try again.'));
+  await pressable(m.tree, 'Sign out')!.props.onPress();
+  await m.settle();
+  assert.equal(callsOf(env, 'signOutUser').length, 1);
+  assert.deepEqual(named(m.tree, 'Title')[0].props.parts, ['Check your inbox.']);
+  assert.ok(texts(m.tree).includes('You are signed out and your password was not changed. Resend a code to try again.'));
+  assert.equal(codeInput(m).props.value, '');
   assert.deepEqual(callsOf(env, 'onNext'), []);
 });
 

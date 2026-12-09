@@ -6,6 +6,8 @@ import { Btn } from '../../ui/primitives';
 import { useC } from '../../theme/ThemeContext';
 import { type, radius } from '../../theme/theme';
 import { Title, Lead, useShake } from './authUi';
+import { passwordTooShort } from '../../lib/passwordFlow';
+import { webAuthNotice } from '../../lib/webAuth';
 
 export type ConsentMode = 'none' | 'notice' | 'checkbox';
 export type ConsentOption = { mode: ConsentMode; checked: boolean; onChange: (v: boolean) => void };
@@ -32,10 +34,21 @@ function isNoAccountError(e: unknown): boolean {
   return [code, message].some((v) => typeof v === 'string' && NO_ACCOUNT.test(v));
 }
 
+// Sign-up's reply whether or not the address already has an account, so it never says which.
+export const SIGNUP_NEUTRAL = 'If this email is new, check your inbox. If you already have an account, sign in or reset your password.';
+// The existing-account errors: the web patterns (webAuthNotice) plus any message saying "already".
+function isAlreadyRegistered(e: unknown): boolean {
+  if (webAuthNotice(e) !== null) return true;
+  const message = e !== null && typeof e === 'object' ? (e as { message?: unknown }).message : undefined;
+  return typeof message === 'string' && message.toLowerCase().includes('already');
+}
+const signupNeutralNotice = (e: unknown) => (isAlreadyRegistered(e) ? SIGNUP_NEUTRAL : null);
+
 // Optional props default to the native behaviour: 8-character passwords, raw messages where they
-// are raw today, no consent row, no account-email callback, no neutral notices, and a recovery
-// error for an unknown address shows as an error.
-export function Auth({ mode, onNext, onRecovery, passwordMin = 8, mapError, mapNotice, neutralRecovery = false, consent, onAccountEmail = noop }: {
+// are raw today, no consent row and no account-email callback. Neither step says whether an
+// address has an account: recovery for an unknown address advances like a known one, and a sign-up
+// for an existing address shows the neutral sign-up notice unless mapNotice is given.
+export function Auth({ mode, onNext, onRecovery, passwordMin = 8, mapError, mapNotice, neutralRecovery = true, consent, onAccountEmail = noop }: {
   mode: 'signin' | 'signup';
   onNext: (email: string, authed: boolean) => void;
   onRecovery: (email: string, newPassword: string) => void;
@@ -73,7 +86,7 @@ export function Auth({ mode, onNext, onRecovery, passwordMin = 8, mapError, mapN
   };
   // A neutral notice shows as info: no red error, no shake, and the form stays on this step.
   const showNotice = (e: unknown) => {
-    const note = mapNotice ? mapNotice(e) : null;
+    const note = mapNotice ? mapNotice(e) : mode === 'signup' ? signupNeutralNotice(e) : null;
     if (note == null) return false;
     setErr(null); setInfo(note);
     return true;
@@ -86,7 +99,7 @@ export function Auth({ mode, onNext, onRecovery, passwordMin = 8, mapError, mapN
     const nm = fullName.trim();
     if (!recovering && mode === 'signup' && nm.length < 2) { setErr('Please enter your name.'); shake.fire(); return; }
     if (!validEmail) { setErr('That doesn’t look like an email \u2014 check for typos.'); shake.fire(); return; }
-    if (password.length < passwordMin) { setErr(`Use a password of at least ${passwordMin} characters.`); shake.fire(); return; }
+    if (passwordTooShort(recovering ? 'recovery' : mode, password, passwordMin)) { setErr(`Use a password of at least ${passwordMin} characters.`); shake.fire(); return; }
     if (!recovering && consentMissing) { setErr(CONSENT_REQUIRED); shake.fire(); return; }
     tellAccountEmail(addr.toLowerCase());
     setErr(null); setInfo(null); setBusy(true);
@@ -106,7 +119,9 @@ export function Auth({ mode, onNext, onRecovery, passwordMin = 8, mapError, mapN
         const session = await signUpWithPassword(addr, password, { display_name: nm, first_name: nm.split(/\s+/)[0] });
         setBusy(false);
         if (session) onNext(addr, true);
-        else setInfo(`We sent a confirmation link to ${addr}. Tap it, then sign in.`);
+        // No session: a confirmation link went out, or (with confirmation on) the address already
+        // has an account. Supabase answers both the same way, so the copy covers both.
+        else setInfo(SIGNUP_NEUTRAL);
       } else {
         await signInWithPassword(addr, password);
         setBusy(false);
@@ -121,9 +136,7 @@ export function Auth({ mode, onNext, onRecovery, passwordMin = 8, mapError, mapN
           ? 'Couldn’t send a recovery code. Check the email and try again.'
         : mode === 'signin'
           ? 'Wrong email or password. Try again, or email yourself a code.'
-          : (typeof e?.message === 'string' && e.message.toLowerCase().includes('already'))
-            ? 'That email already has an account \u2014 sign in instead.'
-            : 'Couldn’t create your account \u2014 please try again.';
+          : 'Couldn’t create your account \u2014 please try again.';
       setErr(msg); shake.fire();
     }
   };
