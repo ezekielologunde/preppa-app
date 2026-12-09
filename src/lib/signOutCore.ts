@@ -7,8 +7,12 @@
 // 401/403/404 it returns before removing the stored session, so a failed or stalled sign-out used
 // to leave the next person on the phone signed in as the previous user.
 
-/** How long the server sign-out may take before the local session is removed without it. */
+/** How long the background server revoke may take; its outcome only sets serverRevoked. */
 export const SIGN_OUT_TIMEOUT_MS = 8000;
+
+/** The most the session-needing steps (token read, push-token removal) may delay removing the
+ *  local session. Callers may ask for less, never more. */
+export const PRE_REMOVAL_BUDGET_MS = 1500;
 
 /** The storage key supabase-js uses by default for a project URL (`sb-<ref>-auth-token`).
  *  supabase.ts passes it to createClient explicitly, so existing stored sessions keep working. */
@@ -25,11 +29,15 @@ export interface SignOutDeps {
   /** Clears the app's signed-in UI state. Called first, synchronously. */
   clearLocal?: () => void;
   /** Best-effort work that needs the session (e.g. removing this device's push token). Runs
-   *  before the server sign-out; its failures and timeouts are ignored. */
+   *  while the session is still stored, within PRE_REMOVAL_BUDGET_MS; failures are ignored. */
   beforeServerSignOut?: () => Promise<unknown>;
+  /** Budget for the token read plus beforeServerSignOut; capped at PRE_REMOVAL_BUDGET_MS. */
   beforeServerSignOutTimeoutMs?: number;
-  /** The client's signOut, e.g. () => supabase.auth.signOut(). Returns { error }. */
-  serverSignOut: () => Promise<{ error: unknown }>;
+  /** The current access token, e.g. from supabase.auth.getSession(). Read once, before removal. */
+  getAccessToken: () => Promise<string | null | undefined>;
+  /** Revokes the given token on the server WITHOUT touching local storage, e.g.
+   *  (jwt) => supabase.auth.admin.signOut(jwt). Returns { error }. */
+  revokeSession: (accessToken: string) => Promise<{ error: unknown }>;
   /** The auth storage adapter the client was created with. */
   storage: { removeItem: (key: string) => Promise<unknown> | unknown };
   storageKey: string;
@@ -98,32 +106,44 @@ function within<T>(p: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
 }
 
 /**
- * Signs out. clearLocal runs synchronously before this returns its promise, so callers can fire
- * and forget it from the UI. Never rejects, and never logs error bodies or tokens.
+ * Signs out, local first:
+ * 1. clearLocal, synchronously, so callers can fire and forget this from the UI;
+ * 2. read the access token once and run beforeServerSignOut while the session is still stored,
+ *    both within PRE_REMOVAL_BUDGET_MS;
+ * 3. remove the stored session (no network), stop the refresh ticker, then reconcile, so a
+ *    reconcile or an app kill from here on sees no session;
+ * 4. revoke the SAVED token on the server under the timeout. The revoke never touches local
+ *    storage, so a late answer cannot remove a session someone signed in with afterwards (the
+ *    client's own signOut() calls _removeSession whenever its request finally completes).
+ * Never rejects, and never logs error bodies or tokens.
  */
 export async function runSignOut(deps: SignOutDeps): Promise<SignOutResult> {
   try { deps.clearLocal?.(); } catch { /* the session must still be removed */ }
 
-  if (deps.beforeServerSignOut) {
-    try {
-      await within(Promise.resolve().then(deps.beforeServerSignOut), deps.beforeServerSignOutTimeoutMs ?? 3000);
-    } catch { /* best-effort */ }
-  }
+  let tokenRead: string | null = null;
+  const budget = Math.min(deps.beforeServerSignOutTimeoutMs ?? PRE_REMOVAL_BUDGET_MS, PRE_REMOVAL_BUDGET_MS);
+  try {
+    await within((async () => {
+      try { tokenRead = (await deps.getAccessToken()) || null; } catch { /* no revoke */ }
+      if (deps.beforeServerSignOut) {
+        try { await deps.beforeServerSignOut(); } catch { /* best-effort */ }
+      }
+    })(), budget);
+  } catch { /* best-effort */ }
+  // Snapshot: a token that arrives after the budget is not used.
+  const savedJwt: string | null = tokenRead;
 
+  for (const key of authStorageEntries(deps.storageKey)) {
+    try { await deps.storage.removeItem(key); } catch { /* keep removing the rest */ }
+  }
+  try { await deps.stopAutoRefresh(); } catch { /* ignore */ }
+  try { deps.reconcile?.(); } catch { /* ignore */ }
+
+  if (!savedJwt) return { serverRevoked: false };
   let serverRevoked = false;
   try {
-    const result = await within(Promise.resolve().then(deps.serverSignOut), deps.timeoutMs ?? SIGN_OUT_TIMEOUT_MS);
+    const result = await within(Promise.resolve().then(() => deps.revokeSession(savedJwt)), deps.timeoutMs ?? SIGN_OUT_TIMEOUT_MS);
     serverRevoked = result !== TIMED_OUT && !result?.error;
   } catch { /* treated as not revoked */ }
-
-  if (!serverRevoked) {
-    // The client kept its stored session (error) or may still be waiting (timeout): remove it
-    // here without the network, so this device is signed out either way.
-    for (const key of authStorageEntries(deps.storageKey)) {
-      try { await deps.storage.removeItem(key); } catch { /* keep removing the rest */ }
-    }
-    try { await deps.stopAutoRefresh(); } catch { /* ignore */ }
-    try { deps.reconcile?.(); } catch { /* ignore */ }
-  }
   return { serverRevoked };
 }

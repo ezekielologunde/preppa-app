@@ -167,10 +167,11 @@ export async function updatePassword(password: string) {
 }
 
 /**
- * Sign the current user out. `clearLocal` runs first and synchronously; the server sign-out runs
- * under a timeout, and when it fails or stalls the stored session is removed on this device
- * anyway and `reconcile` re-reads account state. `beforeServerSignOut` is best-effort work that
- * still needs the session (removing this device's push token); its failures are ignored.
+ * Sign the current user out (src/lib/signOutCore.ts runSignOut). `clearLocal` runs first and
+ * synchronously; `beforeServerSignOut` (removing this device's push token) gets at most 1.5s while
+ * the session is still stored; then the stored session is removed on this device and `reconcile`
+ * re-reads account state; last, the saved token is revoked on the server (global scope) in the
+ * background through admin.signOut, which does not touch local storage.
  * Never rejects; do not await it on the UI path.
  */
 export function signOutUser(opts: { clearLocal?: () => void; beforeServerSignOut?: () => Promise<unknown>; reconcile?: () => unknown } = {}): Promise<SignOutResult> {
@@ -178,7 +179,8 @@ export function signOutUser(opts: { clearLocal?: () => void; beforeServerSignOut
     clearLocal: opts.clearLocal,
     beforeServerSignOut: opts.beforeServerSignOut,
     reconcile: opts.reconcile,
-    serverSignOut: () => supabase.auth.signOut(),
+    getAccessToken: async () => (await supabase.auth.getSession()).data.session?.access_token ?? null,
+    revokeSession: (jwt) => supabase.auth.admin.signOut(jwt, 'global'),
     storage: authStorage,
     storageKey: AUTH_STORAGE_KEY,
     stopAutoRefresh: () => supabase.auth.stopAutoRefresh(),
