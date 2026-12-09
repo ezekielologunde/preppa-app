@@ -45,6 +45,46 @@ export interface SignOutResult {
   serverRevoked: boolean;
 }
 
+/** What removeDevicePushToken did. Only for tests and callers' control flow: it never logs. */
+export type PushTokenRemoval = 'web' | 'no-project' | 'no-permission' | 'no-user' | 'no-token' | 'removed' | 'failed';
+
+export interface RemovePushTokenDeps {
+  /** Platform.OS. */
+  platform: string;
+  /** The EAS project id the token was minted for; push is not wired up without one. */
+  projectId: string | null | undefined;
+  /** The CURRENT notification permission (getPermissionsAsync). Must never prompt. */
+  getPermissionStatus: () => Promise<string>;
+  /** The signed-in user's id, read while the session still exists. */
+  getUserId: () => Promise<string | null | undefined>;
+  /** This device's push token for the project. */
+  getToken: (projectId: string) => Promise<string | null | undefined>;
+  /** Deletes the (user, token) row; supabase-js answers { error } instead of throwing. */
+  deleteToken: (userId: string, token: string) => PromiseLike<{ error?: unknown } | null | undefined>;
+}
+
+/**
+ * Best-effort removal of this device's push token at sign-out, so the next person on the phone
+ * does not receive the previous user's pushes. Returns early on web, without a project id, or
+ * when permission is not already granted (sign-out must never show a permission prompt).
+ * Never rejects and never logs (the token must not reach a log).
+ */
+export async function removeDevicePushToken(deps: RemovePushTokenDeps): Promise<PushTokenRemoval> {
+  if (deps.platform === 'web') return 'web';
+  if (!deps.projectId) return 'no-project';
+  try {
+    if ((await deps.getPermissionStatus()) !== 'granted') return 'no-permission';
+    const userId = await deps.getUserId();
+    if (!userId) return 'no-user';
+    const token = await deps.getToken(deps.projectId);
+    if (!token) return 'no-token';
+    const result = await deps.deleteToken(userId, token);
+    return result?.error ? 'failed' : 'removed';
+  } catch {
+    return 'failed';
+  }
+}
+
 const TIMED_OUT = Symbol('timedOut');
 
 function within<T>(p: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {

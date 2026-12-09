@@ -169,11 +169,14 @@ export async function updatePassword(password: string) {
 /**
  * Sign the current user out. `clearLocal` runs first and synchronously; the server sign-out runs
  * under a timeout, and when it fails or stalls the stored session is removed on this device
- * anyway and `reconcile` re-reads account state. Never rejects; do not await it on the UI path.
+ * anyway and `reconcile` re-reads account state. `beforeServerSignOut` is best-effort work that
+ * still needs the session (removing this device's push token); its failures are ignored.
+ * Never rejects; do not await it on the UI path.
  */
-export function signOutUser(opts: { clearLocal?: () => void; reconcile?: () => unknown } = {}): Promise<SignOutResult> {
+export function signOutUser(opts: { clearLocal?: () => void; beforeServerSignOut?: () => Promise<unknown>; reconcile?: () => unknown } = {}): Promise<SignOutResult> {
   return runSignOut({
     clearLocal: opts.clearLocal,
+    beforeServerSignOut: opts.beforeServerSignOut,
     reconcile: opts.reconcile,
     serverSignOut: () => supabase.auth.signOut(),
     storage: authStorage,

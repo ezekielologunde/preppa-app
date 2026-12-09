@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { supabase } from './supabase';
+import { removeDevicePushToken } from './signOutCore';
 
 /** Where to send the user when they tap a push, keyed on notification `kind` (matches the
  *  `kind` column notify() writes — 'order' | 'payout' | 'kitchen' | ...). Falls back to the
@@ -44,6 +45,29 @@ export function useNotificationTapNavigation() {
     })();
     return () => { cancelled = true; sub?.remove(); };
   }, []);
+}
+
+/**
+ * logout()'s beforeServerSignOut step: deletes this device's push token row for the signed-in
+ * user while the session still authorises it (policy push_tokens_owner_all). Reads permission
+ * without requesting it, so sign-out never prompts. Best-effort: never throws, never logs the
+ * token. Account deletion needs none of this: the delete-account function removes the tokens.
+ */
+export function removePushTokenForSignOut(): Promise<unknown> {
+  return removeDevicePushToken({
+    platform: Platform.OS,
+    projectId: (Constants.expoConfig?.extra as any)?.eas?.projectId,
+    getPermissionStatus: async () => {
+      const Notifications = await import('expo-notifications');
+      return (await Notifications.getPermissionsAsync()).status;
+    },
+    getUserId: async () => (await supabase.auth.getSession()).data.session?.user?.id ?? null,
+    getToken: async (projectId) => {
+      const Notifications = await import('expo-notifications');
+      return (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+    },
+    deleteToken: (userId, token) => supabase.from('push_tokens').delete().eq('user_id', userId).eq('token', token),
+  });
 }
 
 /**

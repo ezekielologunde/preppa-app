@@ -14,7 +14,7 @@ import { clearIntent, dismissSignIn } from '../lib/authRequest';
 import { threadUnreadCount, subscribeMyNotifications } from '../lib/messages';
 import { fetchCustomerOrders, fetchOrderStatus, fetchReorderMeals, timeAgo } from '../lib/orders';
 import { getMyKitchen, getKitchenAvailability, setKitchenAvailability } from '../lib/connect';
-import { registerForPushNotifications } from '../lib/push';
+import { registerForPushNotifications, removePushTokenForSignOut } from '../lib/push';
 import { namesFromAccount, nextUidAfterReconcileError, resetIdentityState, shouldWipeUserScopedData, type IdentityResetReason } from '../lib/identityReset';
 import { setViewerCoords } from '../data/supabaseRepository';
 import { geocodeAddress, type LatLng } from '../lib/geo';
@@ -689,9 +689,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setOnboardedState(false);
   }, [resetIdentity]);
   // signOutUser runs clearLocal synchronously before its first await, so the UI clears at once;
-  // the server sign-out is not awaited.
+  // the server sign-out is not awaited. This device's push token is removed first, best-effort,
+  // while the session can still authorise the delete.
   const logout = useCallback(() => {
-    void signOutUser({ clearLocal: clearSignedInState, reconcile: () => { void reconcileAccount(); } });
+    void signOutUser({ clearLocal: clearSignedInState, beforeServerSignOut: removePushTokenForSignOut, reconcile: () => { void reconcileAccount(); } });
   }, [clearSignedInState, reconcileAccount]);
   const deleteAccount = useCallback(async () => {
     // Apple 5.1.1(v) / Google Play: account-deletion path. Calls the real delete-account edge
