@@ -16,7 +16,7 @@ import { fetchCustomerOrders, fetchOrderStatus, fetchReorderMeals, timeAgo } fro
 import { getMyKitchen, getKitchenAvailability, setKitchenAvailability } from '../lib/connect';
 import { registerForPushNotifications, removePushTokenForSignOut } from '../lib/push';
 import {
-  identityAfterAccountFetch, identityGenerationAfterReset, namesFromAccount, nextUidAfterReconcileError, reconcileIsCurrent, resetIdentityState,
+  identityAfterAccountFetch, identityGenerationAfterReset, loadForCurrentIdentity, namesFromAccount, nextUidAfterReconcileError, reconcileIsCurrent, resetIdentityState,
   shouldWipeUserScopedData, type IdentityResetReason,
 } from '../lib/identityReset';
 import { setViewerCoords } from '../data/supabaseRepository';
@@ -353,15 +353,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const refreshAddresses = useCallback(async () => {
     setAddressesLoading(true);
     setAddressesError('');
-    try {
-      const rows = await fetchSavedAddresses();
+    // A logout or deleteAccount while this loads makes the rows the old person's: drop them.
+    const result = await loadForCurrentIdentity(() => identityGenRef.current, fetchSavedAddresses);
+    if (result.status === 'stale') return; // the reset already cleared addresses and their flags
+    if (result.status === 'failed') {
+      setAddressesError('Check your connection and try loading your delivery addresses again.');
+    } else {
+      const rows = result.value;
       setAddresses(rows);
       setAddressId((current) => rows.some((a) => a.id === current) ? current : rows[0]?.id ?? '');
-    } catch {
-      setAddressesError('Check your connection and try loading your delivery addresses again.');
-    } finally {
-      setAddressesLoading(false);
     }
+    setAddressesLoading(false);
   }, []);
 
   // ONE reset for logout(), deleteAccount() and reconcile (src/lib/identityReset.ts), so what each

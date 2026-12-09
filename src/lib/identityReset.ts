@@ -38,6 +38,24 @@ export function reconcileIsCurrent(startedAt: number, current: number): boolean 
   return startedAt === current;
 }
 
+/** A load's result, or 'stale' when an identity reset happened while it ran. */
+export type IdentityLoad<T> = { status: 'ok'; value: T } | { status: 'failed' } | { status: 'stale' };
+
+/**
+ * Runs load and reports its result only if the identity generation did not move while it ran.
+ * A logout or deleteAccount meanwhile makes the result the old person's, success or failure:
+ * 'stale', so the caller writes nothing into the signed-out (or next person's) store.
+ */
+export async function loadForCurrentIdentity<T>(generation: () => number, load: () => Promise<T>): Promise<IdentityLoad<T>> {
+  const startedAt = generation();
+  try {
+    const value = await load();
+    return reconcileIsCurrent(startedAt, generation()) ? { status: 'ok', value } : { status: 'stale' };
+  } catch {
+    return reconcileIsCurrent(startedAt, generation()) ? { status: 'failed' } : { status: 'stale' };
+  }
+}
+
 /** Whether cart, favourites and tip must be wiped for this transition. */
 export function shouldWipeUserScopedData({ reason, prevUid, nextUid }: IdentityTransition): boolean {
   if (reason === 'logout' || reason === 'deleteAccount') return true;
