@@ -1,7 +1,7 @@
 # Edge Functions Manifest
 
 Metadata pulled from the live production Supabase project ("Preppa"), most recently
-updated 2026-08-08. This is NOT recoverable from the vendored source files themselves —
+updated 2026-12-09 (versions re-read after the production redeploy from main 66ff411). This is NOT recoverable from the vendored source files themselves —
 `verify_jwt` in particular is a per-function deployment setting (not code) and matters a lot:
 webhook-receiving functions (`stripe-webhook`, `stripe-setup`, `stripe-worker`,
 `charge-due-cycles`, `send-push`, `mux-webhook`) have `verify_jwt:false` on purpose
@@ -27,48 +27,48 @@ was simply missing from this table and is added too.
 
 | slug | verify_jwt | version | status | vendored |
 |---|---|---|---|---|
-| create-order | true | 5 | ACTIVE | yes |
-| connect-onboard | true | 4 | ACTIVE | yes |
-| connect-payout | true | 9 | ACTIVE | yes |
-| stripe-webhook | **false** | 4 | ACTIVE | yes |
-| stripe-setup | **false** | 2 | ACTIVE | yes |
-| stripe-worker | **false** | 2 | ACTIVE | yes |
-| payment-methods | true | 2 | ACTIVE | yes |
-| connect-status | true | 6 | ACTIVE | yes |
-| reconcile-payouts | **false** | 1 | ACTIVE | yes (added 2026-09-07, payout reconciliation) |
-| reconcile-cycle-charges | **false** | pending deployment | LOCAL | yes (added 2026-09-25, subscription charge reconciliation) |
-| reconcile-booking-balances | **false** | pending deployment | LOCAL | yes (added 2026-09-25, RFQ balance reconciliation) |
-| auto-payouts | **false** | 1 | ACTIVE | yes (added 2026-09-07, payout reconciliation) |
-| connect-dashboard-link | true | 1 | ACTIVE | yes (added 2026-09-07, payout reconciliation) |
-| connect-payout-settings | true | 1 | ACTIVE | yes (added 2026-09-07, payout reconciliation) |
-| plan-upsert | true | 3 | ACTIVE | yes |
-| create-subscription | true | 2 | ACTIVE | yes |
-| manage-subscription | true | 2 | ACTIVE | yes |
-| create-service-request | true | 4 | ACTIVE | yes |
-| submit-quote | true | 2 | ACTIVE | yes |
-| accept-quote-and-deposit | true | 3 | ACTIVE | **skipped** (separate security-fix task) |
-| complete-booking | true | 2 | ACTIVE | yes |
-| cancel-booking | true | 2 | ACTIVE | yes |
-| charge-due-cycles | **false** | 3 | ACTIVE | yes |
-| subscribe-plan | true | 2 | ACTIVE | yes |
-| edit-service-request | true | 2 | ACTIVE | yes |
-| subscribe-box | true | 2 | ACTIVE | yes |
-| fulfill-plan-request | true | 2 | ACTIVE | yes |
-| experience-upsert | true | 3 | ACTIVE | yes |
-| book-experience | true | 2 | ACTIVE | yes |
-| cancel-experience-booking | true | 2 | ACTIVE | yes |
-| cancel-experience-session | true | 2 | ACTIVE | yes |
-| subscribe-prepplus | true | 2 | ACTIVE | yes |
-| manage-prepplus | true | 2 | ACTIVE | yes |
-| live-start | true | 1 | ACTIVE | yes |
-| live-end | true | 1 | ACTIVE | yes |
-| mux-webhook | **false** | 1 | ACTIVE | **skipped** (separate security-fix task) |
-| send-push | **false** | — | ACTIVE | yes (was already vendored, just missing from this table) |
-| upload-media | true | 2 | ACTIVE | yes (added 2026-08-08 remediation) |
-| delete-account | true | 3 | ACTIVE | yes (added 2026-08-08 remediation) |
-| connect-link-oneoff | true | 3 | ACTIVE | yes — retired stub, 410 always, no Stripe access (added 2026-08-08 remediation) |
-| subscribe-cook-pro | true | 2 | ACTIVE | yes (added 2026-08-08 remediation) |
-| manage-cook-pro | true | 2 | ACTIVE | yes (added 2026-08-08 remediation) |
+| create-order | true | 19 | ACTIVE | yes |
+| connect-onboard | true | 17 | ACTIVE | yes |
+| connect-payout | true | 18 | ACTIVE | yes |
+| stripe-webhook | **false** | 13 | ACTIVE | yes |
+| stripe-setup | **false** | 11 | ACTIVE | yes |
+| stripe-worker | **false** | 11 | ACTIVE | yes |
+| payment-methods | true | 15 | ACTIVE | yes |
+| connect-status | true | 15 | ACTIVE | yes |
+| reconcile-payouts | **false** | 10 | ACTIVE | yes (added 2026-09-07, payout reconciliation) |
+| reconcile-cycle-charges | **false** | 1 | ACTIVE | yes (added 2026-09-25, subscription charge reconciliation) |
+| reconcile-booking-balances | **false** | 1 | ACTIVE | yes (added 2026-09-25, RFQ balance reconciliation) |
+| auto-payouts | **false** | 10 | ACTIVE | yes (added 2026-09-07, payout reconciliation) |
+| connect-dashboard-link | true | 10 | ACTIVE | yes (added 2026-09-07, payout reconciliation) |
+| connect-payout-settings | true | 10 | ACTIVE | yes (added 2026-09-07, payout reconciliation) |
+| plan-upsert | true | 18 | ACTIVE | yes |
+| create-subscription | true | 12 | ACTIVE | yes |
+| manage-subscription | true | 12 | ACTIVE | yes |
+| create-service-request | true | 16 | ACTIVE | yes |
+| submit-quote | true | 15 | ACTIVE | yes |
+| accept-quote-and-deposit | true | 17 | ACTIVE | yes (vendored; redeployed from main 2026-12-09) |
+| complete-booking | true | 15 | ACTIVE | yes |
+| cancel-booking | true | 16 | ACTIVE | yes |
+| charge-due-cycles | **false** | 16 | ACTIVE | yes |
+| subscribe-plan | true | 17 | ACTIVE | yes |
+| edit-service-request | true | 14 | ACTIVE | yes |
+| subscribe-box | true | 16 | ACTIVE | yes |
+| fulfill-plan-request | true | 14 | ACTIVE | yes |
+| experience-upsert | true | 14 | ACTIVE | yes |
+| book-experience | true | 15 | ACTIVE | yes |
+| cancel-experience-booking | true | 15 | ACTIVE | yes |
+| cancel-experience-session | true | 15 | ACTIVE | yes |
+| subscribe-prepplus | true | 14 | ACTIVE | yes |
+| manage-prepplus | true | 14 | ACTIVE | yes |
+| live-start | true | 13 | ACTIVE | yes |
+| live-end | true | 13 | ACTIVE | yes |
+| mux-webhook | **false** | 12 | ACTIVE | **skipped** (separate security-fix task) |
+| send-push | **false** | 12 | ACTIVE | yes (was already vendored, just missing from this table) |
+| upload-media | true | 11 | ACTIVE | yes (added 2026-08-08 remediation) |
+| delete-account | true | 12 | ACTIVE | yes (added 2026-08-08 remediation) |
+| connect-link-oneoff | true | 11 | ACTIVE | yes — retired stub, 410 always, no Stripe access (added 2026-08-08 remediation) |
+| subscribe-cook-pro | true | 12 | ACTIVE | yes (added 2026-08-08 remediation) |
+| manage-cook-pro | true | 12 | ACTIVE | yes (added 2026-08-08 remediation) |
 
 ## Notes
 
