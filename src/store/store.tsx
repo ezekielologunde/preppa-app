@@ -16,7 +16,7 @@ import { fetchCustomerOrders, fetchOrderStatus, fetchReorderMeals, timeAgo } fro
 import { getMyKitchen, getKitchenAvailability, setKitchenAvailability } from '../lib/connect';
 import { registerForPushNotifications, removePushTokenForSignOut } from '../lib/push';
 import {
-  identityGenerationAfterReset, namesFromAccount, nextUidAfterReconcileError, reconcileIsCurrent, resetIdentityState,
+  identityAfterAccountFetch, identityGenerationAfterReset, namesFromAccount, nextUidAfterReconcileError, reconcileIsCurrent, resetIdentityState,
   shouldWipeUserScopedData, type IdentityResetReason,
 } from '../lib/identityReset';
 import { setViewerCoords } from '../data/supabaseRepository';
@@ -391,11 +391,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const current = () => reconcileIsCurrent(startedAt, identityGenRef.current);
     try {
       const s = await fetchAccountState();
-      const { data: sess } = await supabase.auth.getSession();
+      const sessionRead = await supabase.auth.getSession();
       if (!current()) return;
-      const nextUid = s.signedIn ? sess.session?.user?.id ?? null : null;
-      if (!nextUid) resetIdentity('reconcile', null);
-      else if (shouldWipeUserScopedData({ reason: 'reconcile', prevUid: lastUidRef.current, nextUid })) resetIdentity('reconcile', nextUid);
+      // Throws when either session read reported an error (fetchAccountState's or this one), so the
+      // failure path below keeps the last uid instead of signing out and wiping the cart.
+      const { uid: nextUid, reset } = identityAfterAccountFetch({ signedIn: s.signedIn, sessionRead, lastUid: lastUidRef.current });
+      if (reset) resetIdentity('reconcile', nextUid);
       lastUidRef.current = nextUid;
       setIsAdmin(s.isAdmin);
       // Authoritative: prepperStatus always follows the live session. When signed
@@ -423,7 +424,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         catch (e: any) { if (current()) setNotificationsError(e?.message || 'Could not load notifications.'); }
         finally { if (current()) setNotificationsLoading(false); }
         try { const unread = await threadUnreadCount(); if (current()) setThreadUnread(unread); } catch { /* keep last */ }
-        if (current()) await refreshOrders(sess.session?.user?.id);
+        if (current()) await refreshOrders(nextUid);
         if (current()) await refreshAddresses();
         // Fire-and-forget: no-ops on web / before an EAS project is linked, and never
         // throws (see src/lib/push.ts) — safe to leave unawaited here. Never for a person who left.

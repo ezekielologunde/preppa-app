@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import { geocodeAddress } from './geo';
 import { authStorage } from './authStorage';
 import { authStorageKeyFor, runSignOut, type SignOutResult } from './signOutCore';
+import { sessionUidOrThrow } from './identityReset';
 
 /**
  * Supabase + Stripe connection for real card payments (LIVE mode).
@@ -235,12 +236,13 @@ export interface AccountState {
 /**
  * Resolve the signed-in user's real role/status from the backend. Returns a
  * signed-out default when there is no session (the app browses anonymously).
+ * Throws when getSession reports an error (e.g. an offline token refresh): that is
+ * not "signed out", and the reconcile's failure path keeps the last known uid.
  * `isAdmin` here is cosmetic gating only — every admin action is independently
  * enforced server-side by `is_admin()` RLS/RPC checks.
  */
 export async function fetchAccountState(): Promise<AccountState> {
-  const { data: sess } = await supabase.auth.getSession();
-  const uid = sess.session?.user?.id;
+  const uid = sessionUidOrThrow(await supabase.auth.getSession());
   if (!uid) return { signedIn: false, isAdmin: false, prepperStatus: 'none', ownKitchenId: null, displayName: null, firstName: null, avatarUrl: null, isPrepPlus: false, prepplusUntil: null, payoutsEnabled: false, approvalNoticePending: false };
 
   const { data: prof } = await supabase.from('profiles').select('role, display_name, first_name, avatar_url').eq('id', uid).maybeSingle();

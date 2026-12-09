@@ -76,6 +76,44 @@ export function nextUidAfterReconcileError({ getSessionResult, lastUid }: {
   return { uid: sessionUid, reset: shouldWipeUserScopedData({ reason: 'reconcile', prevUid: lastUid, nextUid: sessionUid }) };
 }
 
+/** One getSession answer, in the shape auth-js returns it. */
+export interface SessionRead {
+  data: { session: { user?: { id?: string | null } | null } | null };
+  error: unknown;
+}
+
+/**
+ * The uid in a getSession answer; null only for a clean "no session" (no error, session null).
+ * Throws when getSession reported an error: after a refresh that failed retryably (offline, app
+ * foregrounded after the token expired) auth-js answers {session: null, error} but keeps the stored
+ * session, so reading that as "signed out" would wipe a signed-in person's cart. A session without a
+ * user is not a clean answer either. The throw sends the reconcile down its failure path, where
+ * nextUidAfterReconcileError keeps the last uid. Never puts the session or its tokens in the error.
+ */
+export function sessionUidOrThrow(read: SessionRead): string | null {
+  if (read.error) throw new Error('The session could not be read.');
+  if (read.data.session === null) return null;
+  const uid = read.data.session.user?.id;
+  if (!uid) throw new Error('The session has no user.');
+  return uid;
+}
+
+/**
+ * The uid after a successful account fetch, from the reconcile's own session read. reset: apply it
+ * through resetIdentity('reconcile', uid), always when signed out (account data clears) and for a
+ * different person. Throws like sessionUidOrThrow when that read reported an error.
+ */
+export function identityAfterAccountFetch({ signedIn, sessionRead, lastUid }: {
+  signedIn: boolean;
+  sessionRead: SessionRead;
+  lastUid: string | null;
+}): UidAfterReconcileError {
+  const sessionUid = sessionUidOrThrow(sessionRead);
+  const uid = signedIn ? sessionUid : null;
+  if (!uid) return { uid: null, reset: true };
+  return { uid, reset: shouldWipeUserScopedData({ reason: 'reconcile', prevUid: lastUid, nextUid: uid }) };
+}
+
 /** The names the store shows for a signed-in account: the server's values, empty when unset,
  *  so a new person with no display name never inherits the previous person's name. */
 export function namesFromAccount(s: { displayName: string | null; firstName: string | null }): { name: string; firstName: string } {
