@@ -74,6 +74,26 @@ export function canDismiss(step: SheetStep): boolean {
   return step !== 'success';
 }
 
+/** The sheet is on the recovery code step: a password reset is in progress. */
+export function recoveryInProgress(step: SheetStep): boolean {
+  return step === 'recover';
+}
+
+/**
+ * Whether the host finishes (success, then close) because the store now reports a sign-in.
+ * A recovery code signs the user in before the new password is saved, so while a recovery is in
+ * progress a sign-in alone is not success: the recovery finishes only through the code form's own
+ * success callback, which runs after the new password was saved.
+ */
+export function shouldFinishOnSignedIn(args: {
+  open: boolean;
+  signedIn: boolean;
+  signedInAtOpen: boolean;
+  recoveryInProgress: boolean;
+}): boolean {
+  return args.open && args.signedIn && !args.signedInAtOpen && !args.recoveryInProgress;
+}
+
 // ---------------------------------------------------------------------------------------------
 // After sign-in
 

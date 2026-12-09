@@ -1,6 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 import { geocodeAddress } from './geo';
 import { authStorage } from './authStorage';
+import { authStorageKeyFor, createAutoRefreshResume, restartAutoRefresh, runSignOut, type SignOutResult } from './signOutCore';
+import { sessionUidOrThrow } from './identityReset';
 
 /**
  * Supabase + Stripe connection for real card payments (LIVE mode).
@@ -48,11 +50,15 @@ export function assertLiveMoneyAllowed(): void {
 // src/lib/payments.ts.
 export const APPLE_PAY_MERCHANT_ID = process.env.EXPO_PUBLIC_APPLE_PAY_MERCHANT_ID || '';
 
+export const AUTH_STORAGE_KEY = authStorageKeyFor(SUPABASE_URL);
+
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON, {
   // detectSessionInUrl is OFF: login is email-OTP only, which never uses URL tokens.
   // (It was briefly enabled for Google OAuth, but that flow broke on the Expo-web SPA
   // — "OAuth state parameter missing" — so it's disabled until OAuth is done correctly.)
-  auth: { storage: authStorage as any, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false },
+  // storageKey is the supabase-js default for this URL, set explicitly so sign-out can remove the
+  // stored session itself when the server call fails (see src/lib/signOutCore.ts).
+  auth: { storage: authStorage as any, storageKey: AUTH_STORAGE_KEY, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false },
 });
 
 /** Preserve the JSON error returned by an Edge Function on non-2xx responses. */
@@ -161,13 +167,33 @@ export async function updatePassword(password: string) {
   if (error) throw error;
 }
 
-/** Sign the current user out of Supabase (clears the persisted session). */
-export async function signOutUser() {
-  try {
-    await supabase.auth.signOut();
-  } catch {
-    // best-effort; local state is cleared by the caller regardless
-  }
+/**
+ * Sign the current user out (src/lib/signOutCore.ts runSignOut). `clearLocal` runs first and
+ * synchronously; `beforeServerSignOut` (removing this device's push token) gets at most 1.5s while
+ * the session is still stored; then the stored session is removed on this device and `reconcile`
+ * re-reads account state; last, the saved token is revoked on the server (global scope) in the
+ * background through admin.signOut, which does not touch local storage.
+ * Never rejects; do not await it on the UI path.
+ */
+const autoRefreshAfterSignOut = createAutoRefreshResume(() => restartAutoRefresh(supabase.auth));
+
+/** Call with every auth event (the store's onAuthStateChange, outside the auth lock): after a
+ *  sign-out stopped background token refresh, the next SIGNED_IN starts it again, once. */
+export function resumeAutoRefreshOnSignIn(event: string): void {
+  autoRefreshAfterSignOut.onAuthEvent(event);
+}
+
+export function signOutUser(opts: { clearLocal?: () => void; beforeServerSignOut?: () => Promise<unknown>; reconcile?: () => unknown } = {}): Promise<SignOutResult> {
+  return runSignOut({
+    clearLocal: opts.clearLocal,
+    beforeServerSignOut: opts.beforeServerSignOut,
+    reconcile: opts.reconcile,
+    getAccessToken: async () => (await supabase.auth.getSession()).data.session?.access_token ?? null,
+    revokeSession: (jwt) => supabase.auth.admin.signOut(jwt, 'global'),
+    storage: authStorage,
+    storageKey: AUTH_STORAGE_KEY,
+    stopAutoRefresh: () => { autoRefreshAfterSignOut.markStopped(); return supabase.auth.stopAutoRefresh(); },
+  });
 }
 
 /**
@@ -220,12 +246,13 @@ export interface AccountState {
 /**
  * Resolve the signed-in user's real role/status from the backend. Returns a
  * signed-out default when there is no session (the app browses anonymously).
+ * Throws when getSession reports an error (e.g. an offline token refresh): that is
+ * not "signed out", and the reconcile's failure path keeps the last known uid.
  * `isAdmin` here is cosmetic gating only — every admin action is independently
  * enforced server-side by `is_admin()` RLS/RPC checks.
  */
 export async function fetchAccountState(): Promise<AccountState> {
-  const { data: sess } = await supabase.auth.getSession();
-  const uid = sess.session?.user?.id;
+  const uid = sessionUidOrThrow(await supabase.auth.getSession());
   if (!uid) return { signedIn: false, isAdmin: false, prepperStatus: 'none', ownKitchenId: null, displayName: null, firstName: null, avatarUrl: null, isPrepPlus: false, prepplusUntil: null, payoutsEnabled: false, approvalNoticePending: false };
 
   const { data: prof } = await supabase.from('profiles').select('role, display_name, first_name, avatar_url').eq('id', uid).maybeSingle();

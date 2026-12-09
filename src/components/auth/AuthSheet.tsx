@@ -8,7 +8,7 @@ import { useReducedMotion } from '../../ui/useReducedMotion';
 import { useC } from '../../theme/ThemeContext';
 import { type, radius } from '../../theme/theme';
 import { WEB_PASSWORD_MIN, WEB_RESEND_COOLDOWN_SEC, consentModeFromFlag, webAuthError, webAuthNotice } from '../../lib/webAuth';
-import { FIRST_STEP, SHEET_COPY, canDismiss, nextStep, type SheetEvent, type SheetStep } from '../../lib/authSheetLogic';
+import { FIRST_STEP, SHEET_COPY, canDismiss, nextStep, recoveryInProgress, type SheetEvent, type SheetStep } from '../../lib/authSheetLogic';
 
 // The web sign-in sheet (SIGNIN-DESIGN.md, part B). Presentational: AuthSheetHost owns the
 // controller, the intent and the store. Under 700px it is a bottom sheet, at 700px and wider a
@@ -34,7 +34,7 @@ function stillInDocument(el: Focusable): boolean {
   return typeof document !== 'undefined' && document.contains(el as unknown as Node);
 }
 
-export function AuthSheet({ visible, title, success, onDismiss, onAccountEmail, onSignedIn }: {
+export function AuthSheet({ visible, title, success, onDismiss, onAccountEmail, onSignedIn, onSignOut, onRecoveryChange }: {
   visible: boolean;
   title: string;
   /** The host has seen the sign-in and is about to close: show the success state. */
@@ -44,6 +44,10 @@ export function AuthSheet({ visible, title, success, onDismiss, onAccountEmail, 
   onAccountEmail: (email: string) => void;
   /** A form finished a sign-in (password, sign-up with a session, or a verified code). */
   onSignedIn: () => void;
+  /** The store's logout(), for the recovery form's "Sign out". */
+  onSignOut: () => void;
+  /** Whether a password reset is in progress (the recovery code step), reported on every step change. */
+  onRecoveryChange: (inProgress: boolean) => void;
 }) {
   const c = useC();
   const insets = useSafeAreaInsets();
@@ -60,6 +64,9 @@ export function AuthSheet({ visible, title, success, onDismiss, onAccountEmail, 
   const shown: SheetStep = success ? 'success' : step;
 
   const go = (event: SheetEvent) => setStep((s) => nextStep(s, event));
+
+  // The host must not treat the sign-in a recovery code opens as success before the password is saved.
+  useEffect(() => { onRecoveryChange(recoveryInProgress(step)); }, [step, onRecoveryChange]);
 
   // Fresh state each time the sheet opens; remember the trigger and give it focus back on close.
   useLayoutEffect(() => {
@@ -147,6 +154,7 @@ export function AuthSheet({ visible, title, success, onDismiss, onAccountEmail, 
         email={email}
         newPassword={shown === 'recover' && recoveryPassword ? recoveryPassword : undefined}
         onNext={onCodeNext}
+        onSignOut={onSignOut}
         resendCooldownSec={WEB_RESEND_COOLDOWN_SEC}
         mapError={mapError}
       />

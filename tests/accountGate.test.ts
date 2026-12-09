@@ -77,7 +77,7 @@ test('Connect return: waits for the account, keeps the param when signed out, ha
 function reconcileBody(store: string): string {
   const start = store.indexOf('const reconcileAccount = useCallback(');
   assert.ok(start >= 0, 'reconcileAccount not found in the store');
-  const end = store.indexOf('}, [refreshAddresses, refreshOrders]);', start);
+  const end = store.indexOf('}, [refreshAddresses, refreshOrders', start);
   assert.ok(end > start, 'end of reconcileAccount not found in the store');
   return store.slice(start, end);
 }

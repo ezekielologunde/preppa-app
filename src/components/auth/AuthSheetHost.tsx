@@ -16,6 +16,7 @@ import {
   outcomeResolves,
   routeChangeDismisses,
   sheetTitle,
+  shouldFinishOnSignedIn,
 } from '../../lib/authSheetLogic';
 import {
   clearIntent,
@@ -63,7 +64,7 @@ function WebAuthSheetHost() {
   // A new state object per request (see isSameOpenRequest), so it doubles as the request identity.
   const sheet = useSyncExternalStore(subscribe, getSignInState, getSignInState);
   const pathname = usePathname();
-  const { signedIn, reconcileAccount } = useStore();
+  const { signedIn, reconcileAccount, logout } = useStore();
   // The request the success state belongs to, so a later request never renders it, even for a frame.
   const [successFor, setSuccessFor] = useState<SignInState | null>(null);
   // Only the account key is kept, never the email, password, tokens or cart.
@@ -71,6 +72,8 @@ function WebAuthSheetHost() {
   const emailSeq = useRef(0);
   const signedInAtOpen = useRef(false);
   const finishing = useRef(false);
+  // The sheet is on the recovery code step (reported by AuthSheet): a sign-in alone does not finish it.
+  const recovering = useRef(false);
   const alive = useRef(true);
   const openedPath = useRef<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -102,6 +105,7 @@ function WebAuthSheetHost() {
     emailSeq.current += 1;
     signedInAtOpen.current = signedIn;
     finishing.current = false;
+    recovering.current = false;
     openedPath.current = pathname;
     clearTimer(timer);
     setSuccessFor(null);
@@ -163,9 +167,15 @@ function WebAuthSheetHost() {
   }, [close, resetSuccess]);
 
   // The store saw a sign-in after the sheet opened (this form, or another tab sharing the session).
+  // Not during a recovery: the code signs in before the new password is saved, and a failed save
+  // must stay on its screen. Recovery finishes through onFormSignedIn once the password is saved.
   useEffect(() => {
-    if (sheet.open && signedIn && !signedInAtOpen.current) finish();
+    if (shouldFinishOnSignedIn({ open: sheet.open, signedIn, signedInAtOpen: signedInAtOpen.current, recoveryInProgress: recovering.current })) finish();
   }, [sheet, signedIn, finish]);
+
+  const onRecoveryChange = useCallback((inProgress: boolean) => {
+    recovering.current = inProgress;
+  }, []);
 
   // Browser Back or a route change leaves the screen that asked: the pending action must not run.
   useEffect(() => {
@@ -229,6 +239,8 @@ function WebAuthSheetHost() {
       onDismiss={onDismiss}
       onAccountEmail={onAccountEmail}
       onSignedIn={onFormSignedIn}
+      onSignOut={logout}
+      onRecoveryChange={onRecoveryChange}
     />
   );
 }
