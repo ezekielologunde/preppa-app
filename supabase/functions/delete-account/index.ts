@@ -144,12 +144,15 @@ Deno.serve(async (req) => {
 
     // Block on any kitchen the caller owns with in-flight orders, an uncashed balance,
     // active subscribers, or an active admin suspension.
-    const { data: kitchens } = await db.from('kitchens').select('id, name').eq('owner_id', uid);
+    const { data: kitchens, error: kitchensErr } = await db.from('kitchens').select('id, name').eq('owner_id', uid);
+    // A check that cannot run is a failed check, never a pass.
+    if (kitchensErr) throw kitchensErr;
     for (const k of kitchens ?? []) {
-      const { data: blockers } = await db.rpc('cook_deletion_blockers', { p_kitchen_id: k.id }).single();
+      const { data: blockers, error: blockersErr } = await db.rpc('cook_deletion_blockers', { p_kitchen_id: k.id }).single();
+      if (blockersErr || !blockers) throw blockersErr ?? new Error('deletion check returned nothing');
       const b = blockers as any;
       if (b?.has_active_orders) {
-        return json(409, { error: `"${k.name}" has orders in progress. Finish or cancel them before deleting your account.` });
+        return json(409, { error: `"${k.name}" has orders or bookings in progress. Finish or cancel them before deleting your account.` });
       }
       if (b?.balance_cents > 0) {
         return json(409, { error: `"${k.name}" has $${(b.balance_cents / 100).toFixed(2)} available to cash out. Withdraw it before deleting your account.` });
@@ -161,6 +164,18 @@ Deno.serve(async (req) => {
         return json(409, { error: `"${k.name}" is currently suspended. Contact support to resolve this before deleting your account.` });
       }
     }
+
+    // A confirmed booking still has money to move, in either direction.
+    const { data: openBookings, error: bookingsErr } = await db.from('bookings')
+      .select('id').eq('customer_id', uid).in('status', ['confirmed', 'in_progress']).limit(1);
+    if (bookingsErr) throw bookingsErr;
+    if (openBookings?.length) {
+      return json(409, { error: 'You have a booking in progress. Complete or cancel it before deleting your account.' });
+    }
+
+    // Stop future meal-plan and box charges before the sign-in is removed.
+    const { error: endErr } = await db.rpc('end_subscriptions_for_account', { p_user: uid });
+    if (endErr) throw endErr;
 
     // Nothing blocking — proceed. Cancel Stripe subscriptions (customer PrepPlus + any
     // cook Preppa Pro memberships), pause kitchens, drop push tokens, scrub PII, then

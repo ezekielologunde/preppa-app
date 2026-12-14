@@ -196,7 +196,7 @@ Deno.serve(async (req) => {
     const inp = parsed.data;
 
     const { data: plan } = await db.from('plans')
-      .select('id, kitchen_id, price_cents, status, selection_model, fulfillment, lead_time_hours, cutoff_hours, delivery_days, trial_cycles, meals_per_delivery')
+      .select('id, kitchen_id, price_cents, status, selection_model, fulfillment, lead_time_hours, cutoff_hours, delivery_days, trial_cycles, meals_per_delivery, servings, trial_price_cents')
       .eq('id', inp.planId).maybeSingle();
     if (!plan || plan.status !== 'active') return json(404, { error: 'This plan is not available.' });
 
@@ -242,6 +242,14 @@ Deno.serve(async (req) => {
     // A new subscription needs the full test, including the cook's current Cook Agreement acceptance.
     const { data: orderable } = await db.rpc('is_kitchen_orderable', { kid: plan.kitchen_id });
     if (!orderable) return json(409, { error: 'This kitchen is not taking new plan subscribers right now.' });
+
+    // A flat-price trial cannot hold more portions than the plan includes.
+    if (inp.kind === 'trial' && plan.trial_price_cents != null && inp.selection) {
+      const portions = (plan.meals_per_delivery ?? 1) * (plan.servings ?? 1);
+      if (inp.selection.reduce((n, i) => n + i.qty, 0) > portions) {
+        return json(400, { error: `A trial delivery holds up to ${portions} portions.` });
+      }
+    }
 
     // require a saved card (charged later, per cycle)
     const stripeCustomerId = await getOrCreateCustomer(db, uid, email);
@@ -302,9 +310,11 @@ Deno.serve(async (req) => {
     // customer_choice: seed the first cycle's selection (service role bypasses the window trigger)
     if (cycle && plan.selection_model === 'customer_choice' && inp.selection && inp.selection.length) {
       const mealIds = [...new Set(inp.selection.map((i) => i.mealId))];
-      const { data: valid } = await db.from('meals').select('id').eq('kitchen_id', plan.kitchen_id).in('id', mealIds);
-      const ok = new Set((valid ?? []).map((m: any) => m.id));
-      const rows = inp.selection.filter((i) => ok.has(i.mealId)).map((i) => ({ cycle_id: cycle.id, meal_id: i.mealId, qty: i.qty }));
+      const { data: valid } = await db.from('meals').select('id, price_cents').eq('kitchen_id', plan.kitchen_id).eq('status', 'live').in('id', mealIds);
+      const price = new Map((valid ?? []).map((m: any) => [m.id, m.price_cents]));
+      const rows = inp.selection.filter((i) => price.has(i.mealId)).map((i) => ({
+        cycle_id: cycle.id, meal_id: i.mealId, qty: i.qty, kitchen_id: plan.kitchen_id, unit_price_cents: price.get(i.mealId),
+      }));
       if (rows.length && cycle.status === 'selection_open') {
         await db.from('subscription_cycle_items').delete().eq('cycle_id', cycle.id);
         await db.from('subscription_cycle_items').insert(rows);
