@@ -9,7 +9,7 @@ declare
   v_cust uuid := gen_random_uuid();
   v_kitchen uuid; v_meal uuid; v_fixed uuid; v_choice uuid;
   v_sub_fixed uuid; v_sub_choice uuid; v_cyc_fixed uuid; v_cyc_choice uuid;
-  v_request uuid; v_quote uuid; v_booking uuid; r record; v_n int;
+  v_request uuid; v_quote uuid; v_booking uuid; v_box uuid; r record; v_n int;
   v_service text := '{"role":"service_role"}';
   v_as_cust text;
 begin
@@ -50,6 +50,17 @@ begin
   insert into public.subscription_cycle_items (cycle_id, meal_id, qty) values (v_cyc_fixed, v_meal, 1);
   set local session_replication_role = origin;
 
+  -- a confirmed booking is open work; a box that names the kitchen is a subscriber
+  set local session_replication_role = replica;
+  insert into public.subscriptions (customer_id, lifecycle, kind) values (v_cust, 'active', 'box') returning id into v_box;
+  insert into public.subscription_box_items (subscription_id, meal_id, kitchen_id, qty, unit_price_cents)
+    values (v_box, v_meal, v_kitchen, 1, 900);
+  set local session_replication_role = origin;
+  perform set_config('request.jwt.claims', v_service, true);
+  select * into r from public.cook_deletion_blockers(v_kitchen);
+  if not r.has_active_orders then raise exception 'REGRESSION: a confirmed booking does not block deletion'; end if;
+  if r.active_subscribers <> 3 then raise exception 'REGRESSION: a box customer is not counted (%, expected 3)', r.active_subscribers; end if;
+
   -- 1. the server can start a balance charge
   perform set_config('request.jwt.claims', v_service, true);
   select * into r from public.reserve_balance_charge(v_booking);
@@ -61,7 +72,7 @@ begin
 
   -- 2. the server can run the deletion checks, and they count lifecycle subscribers
   select * into r from public.cook_deletion_blockers(v_kitchen);
-  if r.active_subscribers <> 2 then raise exception 'REGRESSION: deletion check counted % subscribers, expected 2', r.active_subscribers; end if;
+  if r.active_subscribers <> 3 then raise exception 'REGRESSION: deletion check counted % subscribers, expected 3', r.active_subscribers; end if;
   perform set_config('request.jwt.claims', v_as_cust, true);
   begin
     perform public.cook_deletion_blockers(v_kitchen);
@@ -95,7 +106,14 @@ begin
 
   -- 2b. ending the account's plans
   perform set_config('request.jwt.claims', v_service, true);
-  if public.end_subscriptions_for_account(v_cust) <> 2 then raise exception 'REGRESSION: not every subscription was ended'; end if;
+  update public.subscription_cycles set payment_status = 'charging' where id = v_cyc_fixed;
+  begin
+    perform public.end_subscriptions_for_account(v_cust);
+    raise exception 'REGRESSION: plans were ended while a charge was in flight';
+  exception when sqlstate 'P0032' then null;
+  end;
+  update public.subscription_cycles set payment_status = 'pending' where id = v_cyc_fixed;
+  if public.end_subscriptions_for_account(v_cust) <> 3 then raise exception 'REGRESSION: not every subscription was ended'; end if;
   select count(*) into v_n from public.subscriptions where customer_id = v_cust and lifecycle::text <> 'cancelled';
   if v_n <> 0 then raise exception 'REGRESSION: a deleted account still has a live subscription'; end if;
   select count(*) into v_n from public.subscription_cycles where subscription_id in (v_sub_fixed, v_sub_choice) and status <> 'skipped';
@@ -109,7 +127,7 @@ do $$
 declare
   v_cook uuid := gen_random_uuid();
   v_cust uuid := gen_random_uuid();
-  v_kitchen uuid; v_order uuid; r record; v_n int; i int;
+  v_kitchen uuid; v_order uuid; v_session uuid; v_exp uuid; r record; v_n int; i int;
   -- released, completed an hour ago, never completed, released but refunded
   v_amounts int[] := array[5000, 3000, 2000, 1000];
   v_status text[] := array['completed', 'completed', 'confirmed', 'confirmed'];
@@ -119,6 +137,7 @@ begin
   insert into auth.users (id, email, aud, role) values
     (v_cook, 'pay-cook@example.invalid', 'authenticated', 'authenticated'),
     (v_cust, 'pay-cust@example.invalid', 'authenticated', 'authenticated');
+  insert into public.profiles (id, display_name) values (v_cook, 'pay cook'), (v_cust, 'pay customer') on conflict (id) do nothing;
   insert into public.kitchens (owner_id, name, slug, verification_status)
     values (v_cook, 'Pay Kitchen', 'pay-kitchen-' || left(v_cook::text, 8), 'verified') returning id into v_kitchen;
   insert into public.stripe_accounts (kitchen_id, stripe_account_id, payouts_enabled, auto_payout_enabled, auto_payout_min_cents)
@@ -160,6 +179,40 @@ begin
      or public.funds_released(true, null) or public.funds_released(false, now() - interval '9 days') then
     raise exception 'REGRESSION: the 48-hour release rule changed';
   end if;
+
+  -- cancelled booking money is released 48 hours after the cancellation
+  set local session_replication_role = replica;
+  insert into public.experiences (kitchen_id, title) values (v_kitchen, 'Sec class') returning id into v_exp;
+  insert into public.experience_sessions (experience_id, kitchen_id, starts_at, duration_min, capacity, status)
+    values (v_exp, v_kitchen, now() - interval '5 days', 120, 8, 'open') returning id into v_session;
+  insert into public.bookings (kitchen_id, customer_id, booking_kind, experience_id, session_id, guests, amount_cents,
+                               deposit_cents, service_fee_cents, event_date, status, cancelled_at)
+    values (v_kitchen, v_cust, 'experience', v_exp, v_session, 2, 700, 700, 0, current_date - 9,
+            'cancelled', now() - interval '3 days') returning id into v_order;
+  insert into public.ledger_entries (kitchen_id, booking_id, kind, amount_cents) values (v_kitchen, v_order, 'sale', 700);
+  if public.kitchen_held_cents(v_kitchen) <> 5000 then raise exception 'REGRESSION: a cancellation fee is held forever'; end if;
+
+  -- a finished experience is completed by the job
+  update public.bookings set status = 'confirmed', cancelled_at = null where id = v_order;
+  set local session_replication_role = origin;
+  perform public.complete_past_experiences();
+  if (select status from public.bookings where id = v_order) <> 'completed' then
+    raise exception 'REGRESSION: a past experience was not completed';
+  end if;
+  if public.kitchen_held_cents(v_kitchen) <> 5000 then raise exception 'REGRESSION: a long-finished experience is still held'; end if;
+
+  -- a plan order cannot be completed before its delivery date
+  set local session_replication_role = replica;
+  insert into public.subscription_cycles (subscription_id, kitchen_id, order_id, cycle_start, cycle_end, delivery_date, billing_date, selection_deadline, status)
+    select gen_random_uuid(), v_kitchen, o.id, current_date, current_date + 7, current_date + 7, current_date, now(), 'order_created'
+      from public.orders o where o.kitchen_id = v_kitchen and o.status = 'confirmed' limit 1
+    returning order_id into v_order;
+  set local session_replication_role = origin;
+  begin
+    update public.orders set status = 'completed' where id = v_order;
+    raise exception 'REGRESSION: a plan order was completed before delivery';
+  exception when sqlstate 'P0033' then null;
+  end;
 
   raise notice 'payout release: all checks passed';
 end $$;

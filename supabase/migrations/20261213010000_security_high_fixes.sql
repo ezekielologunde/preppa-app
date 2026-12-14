@@ -126,7 +126,9 @@ begin
              where b.kitchen_id = p_kitchen_id and b.status in ('confirmed','in_progress')),
     coalesce((select sum(amount_cents) from ledger_entries where kitchen_id = p_kitchen_id), 0)::int,
     (select count(*)::int from subscriptions s
-      where s.kitchen_id = p_kitchen_id and s.lifecycle::text not in ('draft','cancelled','completed')),
+      where (s.kitchen_id = p_kitchen_id
+             or exists (select 1 from subscription_box_items bi where bi.subscription_id = s.id and bi.kitchen_id = p_kitchen_id))
+        and s.lifecycle::text not in ('draft','cancelled','completed')),
     (select verification_status = 'suspended' from kitchens where id = p_kitchen_id);
 end $$;
 
@@ -141,6 +143,11 @@ declare
 begin
   if auth.role() is distinct from 'service_role' then
     raise exception 'end_subscriptions_for_account is service_role only' using errcode = '42501';
+  end if;
+
+  if exists (select 1 from subscription_cycles c join subscriptions su on su.id = c.subscription_id
+              where su.customer_id = p_user and c.payment_status = 'charging' for update of c) then
+    raise exception 'A payment is processing.' using errcode = 'P0032';
   end if;
 
   for s in
@@ -203,7 +210,7 @@ create or replace function select_meals(p_cycle_id uuid, p_items jsonb)
 returns void language plpgsql security definer set search_path to 'public' as $$
 declare v_sub uuid; v_kitchen uuid; rec record;
 begin
-  select subscription_id, kitchen_id into v_sub, v_kitchen from subscription_cycles where id = p_cycle_id;
+  select subscription_id, kitchen_id into v_sub, v_kitchen from subscription_cycles where id = p_cycle_id for update;
   if v_sub is null then raise exception 'cycle not found'; end if;
   if not owns_subscription(v_sub) then raise exception 'not authorized'; end if;
   delete from subscription_cycle_items where cycle_id = p_cycle_id;   -- window enforced by trigger
@@ -225,7 +232,7 @@ create or replace function swap_meal(p_cycle_id uuid, p_from_meal uuid, p_to_mea
 returns void language plpgsql security definer set search_path to 'public' as $$
 declare v_sub uuid; v_kitchen uuid; v_qty int;
 begin
-  select subscription_id, kitchen_id into v_sub, v_kitchen from subscription_cycles where id = p_cycle_id;
+  select subscription_id, kitchen_id into v_sub, v_kitchen from subscription_cycles where id = p_cycle_id for update;
   if v_sub is null then raise exception 'cycle not found'; end if;
   if not owns_subscription(v_sub) then raise exception 'not authorized'; end if;
   if not exists (select 1 from meals m where m.id = p_to_meal and m.kitchen_id = v_kitchen and m.status = 'live') then

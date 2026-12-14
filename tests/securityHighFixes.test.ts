@@ -26,6 +26,10 @@ test('delete-account stops on a failed check and ends plans before removing the 
   before(s, 'if (kitchensErr) throw', 'deleteUser(');
   before(s, 'if (blockersErr || !blockers) throw', 'deleteUser(');
   before(s, 'if (bookingsErr) throw', "rpc('end_subscriptions_for_account'");
+  before(s, 'if (openBookings?.length)', "rpc('end_subscriptions_for_account'");
+  before(s, 'if (memErr) throw', 'deleteUser(');
+  before(s, 'if (cmemErr) throw', 'deleteUser(');
+  before(s, "current.status !== 'canceled') throw", 'deleteUser(');
   before(s, 'if (endErr) throw', 'deleteUser(');
 });
 

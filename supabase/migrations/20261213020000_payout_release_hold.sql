@@ -27,10 +27,13 @@ as $$
     left join bookings b on b.id = l.booking_id
     where l.kitchen_id = p_kitchen_id
       and (l.order_id is not null or l.booking_id is not null)
+      -- A cancelled one can leave money the cook keeps (a late-cancellation fee); it is released
+      -- on the same delay, counted from the cancellation.
       and not public.funds_released(
-        coalesce(o.status = 'completed', b.status = 'completed', false),
-        case when o.status = 'completed' then o.updated_at
-             when b.status = 'completed' then b.completed_at end)
+        coalesce(o.status in ('completed','cancelled'), b.status in ('completed','cancelled'), false),
+        case when o.status in ('completed','cancelled') then o.updated_at
+             when b.status = 'completed' then b.completed_at
+             when b.status = 'cancelled' then b.cancelled_at end)
     group by coalesce(l.order_id, l.booking_id)
   ) t
 $$;

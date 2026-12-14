@@ -180,7 +180,7 @@ function OrdersScreen() {
                       </View>
                       {isExp && b.status === 'confirmed' && b.locationType === 'virtual' && !isPast ? (
                         <Press scale={0.95} onPress={() => joinLink(b)} label="Join online session"><Text style={[type(12, 800), { color: c.accentText }]}>Join</Text></Press>
-                      ) : isExp && b.status === 'confirmed' && isPast ? (
+                      ) : isExp && (b.status === 'completed' || (b.status === 'confirmed' && isPast)) ? (
                         b.reviewed ? <Text style={[type(11.5, 800), { color: c.star }]}>Rated ★</Text>
                           : <Press scale={0.95} onPress={() => router.push(`/rate-experience/${b.id}`)} label="Rate experience"><Text style={[type(12, 800), { color: c.accentText }]}>Rate</Text></Press>
                       ) : isExp && b.status === 'confirmed' ? (
