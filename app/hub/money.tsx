@@ -141,7 +141,7 @@ export default function MoneyScreen() {
             <View style={{ marginHorizontal: 20, marginTop: 6, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border2, borderRadius: 20, padding: 20 }}>
               <Text style={[type(12, 800), { color: c.muted, textTransform: 'uppercase', letterSpacing: 0.5 }]}>Available to cash out</Text>
               <Text style={[type(34, 900), { color: c.ink, letterSpacing: -1, marginTop: 6 }]}>{money(summary.availableCents / 100)}</Text>
-              <Text style={[type(12.5, 600), { color: c.soft, marginTop: 4, lineHeight: 18 }]}>Net of Stripe’s processing fee. Cash out to your bank anytime.</Text>
+              <Text style={[type(12.5, 600), { color: c.soft, marginTop: 4, lineHeight: 18 }]}>Net of Stripe’s processing fee. Money from an order or booking can be cashed out 48 hours after it is completed.</Text>
               {summary.pendingCents > 0 ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12 }}>
                   <Icon name="clock" size={13} color={c.muted} />

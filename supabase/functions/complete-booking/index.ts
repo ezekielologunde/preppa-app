@@ -141,12 +141,18 @@ Deno.serve(async (req) => {
     const { bookingId } = parsed.data;
 
     const { data: bk } = await db.from('bookings')
-      .select('id, customer_id, kitchen_id, status, booking_kind, kitchens!inner(owner_id)')
+      .select('id, customer_id, kitchen_id, status, booking_kind, event_date, kitchens!inner(owner_id)')
       .eq('id', bookingId).maybeSingle();
     if (!bk) return json(404, { error: 'Booking not found.' });
     const ownerId = (bk as any).kitchens.owner_id;
     if ((bk as any).customer_id !== uid && ownerId !== uid) return json(403, { error: 'Not your booking.' });
     if (!['confirmed', 'in_progress'].includes((bk as any).status)) return json(409, { error: 'This booking cannot be completed.' });
+    // Completing charges the customer's saved card, so a cook cannot do it before the event.
+    // Twelve hours back from UTC keeps the date from turning early anywhere in the US.
+    const todayUs = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    if ((bk as any).customer_id !== uid && (bk as any).event_date > todayUs) {
+      return json(409, { error: 'You can mark this complete on or after the event date.' });
+    }
 
     let balanceCharged = false;
     let balanceChargeError: string | null = null;
@@ -161,7 +167,7 @@ Deno.serve(async (req) => {
         if (/confirmation is already pending/i.test(reserveErr.message ?? '')) {
           balanceChargePending = true;
         } else if (!/no balance owed|already charged/i.test(reserveErr.message ?? '')) {
-          balanceChargeError = 'balance_reserve_failed';
+          return json(502, { error: 'The balance payment could not be started, so the booking was not completed. Please try again.' });
         }
       } else if (reserved && (reserved as any).balance_cents > 0) {
         const balanceCents = (reserved as any).balance_cents as number;
@@ -188,8 +194,14 @@ Deno.serve(async (req) => {
           );
 
           if (pi.status === 'succeeded' || pi.status === 'processing' || pi.status === 'requires_capture') {
-            await db.rpc('finalize_balance_charge', { p_booking_id: bookingId, p_stripe_pi_id: pi.id, p_success: true });
-            balanceCharged = true;
+            const { error: finErr } = await db.rpc('finalize_balance_charge', { p_booking_id: bookingId, p_stripe_pi_id: pi.id, p_success: true });
+            if (finErr) {
+              // The card was charged but not recorded: hand it to the reconciler.
+              balanceChargePending = true;
+              await db.rpc('mark_balance_charge_ambiguous', { p_booking_id: bookingId });
+            } else {
+              balanceCharged = true;
+            }
           } else {
             balanceChargeError = `unexpected_status_${pi.status}`;
             await db.rpc('finalize_balance_charge', { p_booking_id: bookingId, p_stripe_pi_id: null, p_success: false });

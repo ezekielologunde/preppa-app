@@ -123,7 +123,14 @@ function admin() {
 
 async function cancelIfActive(subscriptionId: string | null | undefined) {
   if (!subscriptionId) return;
-  try { await stripe.subscriptions.cancel(subscriptionId); } catch (_e) { /* already canceled/missing — fine */ }
+  try {
+    await stripe.subscriptions.cancel(subscriptionId);
+  } catch (e) {
+    // Already gone is fine. Anything else must stop the deletion, or Stripe keeps billing.
+    if ((e as { code?: string }).code === 'resource_missing') return;
+    const current = await stripe.subscriptions.retrieve(subscriptionId);
+    if (current.status !== 'canceled') throw e;
+  }
 }
 
 Deno.serve(async (req) => {
@@ -144,15 +151,18 @@ Deno.serve(async (req) => {
 
     // Block on any kitchen the caller owns with in-flight orders, an uncashed balance,
     // active subscribers, or an active admin suspension.
-    const { data: kitchens } = await db.from('kitchens').select('id, name').eq('owner_id', uid);
+    const { data: kitchens, error: kitchensErr } = await db.from('kitchens').select('id, name').eq('owner_id', uid);
+    // A check that cannot run is a failed check, never a pass.
+    if (kitchensErr) throw kitchensErr;
     for (const k of kitchens ?? []) {
-      const { data: blockers } = await db.rpc('cook_deletion_blockers', { p_kitchen_id: k.id }).single();
+      const { data: blockers, error: blockersErr } = await db.rpc('cook_deletion_blockers', { p_kitchen_id: k.id }).single();
+      if (blockersErr || !blockers) throw blockersErr ?? new Error('deletion check returned nothing');
       const b = blockers as any;
       if (b?.has_active_orders) {
-        return json(409, { error: `"${k.name}" has orders in progress. Finish or cancel them before deleting your account.` });
+        return json(409, { error: `"${k.name}" has orders or bookings in progress. Finish or cancel them before deleting your account.` });
       }
       if (b?.balance_cents > 0) {
-        return json(409, { error: `"${k.name}" has $${(b.balance_cents / 100).toFixed(2)} available to cash out. Withdraw it before deleting your account.` });
+        return json(409, { error: `"${k.name}" has $${(b.balance_cents / 100).toFixed(2)} in your balance. Money can be cashed out 48 hours after the work is completed; withdraw it before deleting your account.` });
       }
       if (b?.active_subscribers > 0) {
         return json(409, { error: `"${k.name}" has ${b.active_subscribers} active subscriber${b.active_subscribers === 1 ? '' : 's'}. They need to be resolved before deleting your account.` });
@@ -162,16 +172,31 @@ Deno.serve(async (req) => {
       }
     }
 
+    // A confirmed booking still has money to move, in either direction.
+    const { data: openBookings, error: bookingsErr } = await db.from('bookings')
+      .select('id').eq('customer_id', uid).in('status', ['confirmed', 'in_progress']).limit(1);
+    if (bookingsErr) throw bookingsErr;
+    if (openBookings?.length) {
+      return json(409, { error: 'You have a booking in progress. Complete or cancel it before deleting your account.' });
+    }
+
+    // Stop future meal-plan and box charges before the sign-in is removed.
+    const { error: endErr } = await db.rpc('end_subscriptions_for_account', { p_user: uid });
+    if (endErr?.code === 'P0032') return json(409, { error: 'A meal-plan payment is processing. Try again in a few minutes.' });
+    if (endErr) throw endErr;
+
     // Nothing blocking — proceed. Cancel Stripe subscriptions (customer PrepPlus + any
     // cook Preppa Pro memberships), pause kitchens, drop push tokens, scrub PII, then
     // soft-delete the auth user (keeps the row/id — everything that references it via a
     // RESTRICT foreign key stays valid — but disables sign-in and obfuscates the email at
     // the auth layer).
-    const { data: mem } = await db.from('memberships').select('stripe_subscription_id').eq('customer_id', uid).maybeSingle();
+    const { data: mem, error: memErr } = await db.from('memberships').select('stripe_subscription_id').eq('customer_id', uid).maybeSingle();
+    if (memErr) throw memErr;
     await cancelIfActive(mem?.stripe_subscription_id as string | undefined);
 
     for (const k of kitchens ?? []) {
-      const { data: cmem } = await db.from('cook_memberships').select('stripe_subscription_id').eq('kitchen_id', k.id).maybeSingle();
+      const { data: cmem, error: cmemErr } = await db.from('cook_memberships').select('stripe_subscription_id').eq('kitchen_id', k.id).maybeSingle();
+      if (cmemErr) throw cmemErr;
       await cancelIfActive(cmem?.stripe_subscription_id as string | undefined);
       await db.from('kitchens').update({ availability: 'paused' }).eq('id', k.id);
     }

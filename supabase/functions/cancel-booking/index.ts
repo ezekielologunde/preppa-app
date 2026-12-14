@@ -136,12 +136,17 @@ Deno.serve(async (req) => {
     const { bookingId } = parsed.data;
 
     const { data: bk } = await db.from('bookings')
-      .select('id, customer_id, kitchen_id, status, deposit_pi_id, deposit_cents, service_fee_cents, kitchens!inner(owner_id)')
+      .select('id, customer_id, kitchen_id, status, booking_kind, quote_id, balance_charge_status, deposit_pi_id, deposit_cents, service_fee_cents, kitchens!inner(owner_id)')
       .eq('id', bookingId).maybeSingle();
     if (!bk) return json(404, { error: 'Booking not found.' });
     const ownerId = (bk as any).kitchens.owner_id;
     if ((bk as any).customer_id !== uid && ownerId !== uid) return json(403, { error: 'Not your booking.' });
     if (!['pending_deposit', 'confirmed'].includes((bk as any).status)) return json(409, { error: 'This booking cannot be cancelled.' });
+    // Experience bookings have their own cancellation rules. This must run before any refund.
+    if ((bk as any).booking_kind !== 'rfq') return json(409, { error: 'Cancel this booking from the experience page.' });
+    if (['charging', 'ambiguous', 'paid'].includes((bk as any).balance_charge_status)) {
+      return json(409, { error: 'The balance payment is in progress, so this booking cannot be cancelled here. Contact support.' });
+    }
 
     let refunded = false;
     if ((bk as any).status === 'confirmed' && (bk as any).deposit_pi_id) {
