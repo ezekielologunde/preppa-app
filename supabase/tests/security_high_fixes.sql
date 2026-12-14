@@ -1,4 +1,4 @@
--- Regression checks for 20261213010000_security_high_fixes.sql. Everything is rolled back.
+-- Regression checks for the 20261213 security migrations. Everything is rolled back.
 -- Sessions are set the way PostgREST sets them today (request.jwt.claims only): setting the
 -- legacy request.jwt.claim.role here would hide the very bug these checks exist for.
 begin;
@@ -102,6 +102,66 @@ begin
   if v_n <> 0 then raise exception 'REGRESSION: an unbilled cycle is still open for a deleted account'; end if;
 
   raise notice 'security_high_fixes: all checks passed';
+end $$;
+
+-- Payout release (20261213020000): only work completed more than 48 hours ago can be cashed out.
+do $$
+declare
+  v_cook uuid := gen_random_uuid();
+  v_cust uuid := gen_random_uuid();
+  v_kitchen uuid; v_order uuid; r record; v_n int; i int;
+  -- released, completed an hour ago, never completed, released but refunded
+  v_amounts int[] := array[5000, 3000, 2000, 1000];
+  v_status text[] := array['completed', 'completed', 'confirmed', 'confirmed'];
+  v_age interval[] := array[interval '3 days', interval '1 hour', interval '3 days', interval '3 days'];
+begin
+  set local session_replication_role = replica;
+  insert into auth.users (id, email, aud, role) values
+    (v_cook, 'pay-cook@example.invalid', 'authenticated', 'authenticated'),
+    (v_cust, 'pay-cust@example.invalid', 'authenticated', 'authenticated');
+  insert into public.kitchens (owner_id, name, slug, verification_status)
+    values (v_cook, 'Pay Kitchen', 'pay-kitchen-' || left(v_cook::text, 8), 'verified') returning id into v_kitchen;
+  insert into public.stripe_accounts (kitchen_id, stripe_account_id, payouts_enabled, auto_payout_enabled, auto_payout_min_cents)
+    values (v_kitchen, 'acct_test_sec', true, true, 2000);
+  for i in 1..4 loop
+    insert into public.orders (customer_id, kitchen_id, method, subtotal_cents, total_cents, idempotency_key, status, updated_at)
+      values (v_cust, v_kitchen, 'card', v_amounts[i], v_amounts[i], gen_random_uuid()::text,
+              v_status[i]::order_status, now() - v_age[i])
+      returning id into v_order;
+    insert into public.ledger_entries (kitchen_id, order_id, kind, amount_cents) values (v_kitchen, v_order, 'sale', v_amounts[i]);
+    if i = 4 then  -- refunded, with the fee left against the cook
+      insert into public.ledger_entries (kitchen_id, order_id, kind, amount_cents)
+        values (v_kitchen, v_order, 'refund', -1000), (v_kitchen, v_order, 'fee', -200);
+    end if;
+  end loop;
+  set local session_replication_role = origin;
+
+  -- balance 5000 + 3000 + 2000 - 200 = 9800; held 3000 + 2000; the refunded order's -200 frees nothing
+  perform set_config('request.jwt.claims', json_build_object('sub', v_cook, 'role', 'authenticated')::text, true);
+  select * into r from public.my_payout_summary(v_kitchen);
+  if r.available_cents <> 4800 then raise exception 'REGRESSION: the money screen offers %, expected 4800', r.available_cents; end if;
+  select * into r from public.kitchen_dashboard_summary();
+  if r.available_cents <> 4800 then raise exception 'REGRESSION: the hub offers %, expected 4800', r.available_cents; end if;
+  if has_function_privilege('authenticated', 'public.kitchen_held_cents(uuid)', 'execute') then
+    raise exception 'REGRESSION: signed-in users can call kitchen_held_cents';
+  end if;
+  begin
+    select * into r from public.reserve_payout(v_kitchen);
+    if r.amount_cents <> 4800 then raise exception 'REGRESSION: cash out paid %, expected 4800', r.amount_cents; end if;
+    raise exception 'undo' using errcode = 'P0099';
+  exception when sqlstate 'P0099' then null;
+  end;
+
+  perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  select c.amount_cents into v_n from public.claim_auto_payouts(200) c where c.kitchen_id = v_kitchen;
+  if v_n is distinct from 4800 then raise exception 'REGRESSION: the weekly payout claimed %, expected 4800', v_n; end if;
+
+  if public.funds_released(true, now() - interval '47 hours') or not public.funds_released(true, now() - interval '49 hours')
+     or public.funds_released(true, null) or public.funds_released(false, now() - interval '9 days') then
+    raise exception 'REGRESSION: the 48-hour release rule changed';
+  end if;
+
+  raise notice 'payout release: all checks passed';
 end $$;
 
 rollback;
