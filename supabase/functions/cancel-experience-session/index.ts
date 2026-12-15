@@ -143,6 +143,11 @@ Deno.serve(async (req) => {
     const { data: k } = await db.from('kitchens').select('id').eq('id', s.kitchen_id).eq('owner_id', uid).maybeSingle();
     if (!k) return json(403, { error: 'Not your session.' });
 
+    // No new bookings while the existing ones are cancelled; put back if one of them fails.
+    const { error: closeErr } = await db.from('experience_sessions').update({ status: 'cancelled' }).eq('id', s.id);
+    if (closeErr) throw closeErr;
+    const reopen = () => db.from('experience_sessions').update({ status: s.status }).eq('id', s.id);
+
     // live bookings on this session
     const { data: bookings } = await db.from('bookings')
       .select('id, customer_id, status, deposit_cents, deposit_pi_id')
@@ -161,20 +166,89 @@ Deno.serve(async (req) => {
           } catch (_e) {
             // Stop before ledger reversal, cancellation, or a false customer notification. A
             // retry replays successful earlier refunds under the same keys and resumes safely.
+            await reopen();
             return json(502, { error: 'A guest refund could not be confirmed. The session remains active; retry cancellation or contact support.' });
           }
         }
       } else {
+        // Close the intent first; see close-unpaid-intent below.
+        if (b.deposit_pi_id) {
+          try { if (await closeUnpaidIntent(b.deposit_pi_id, b.id)) refundCents = b.deposit_cents ?? 0; }
+          catch (_e) { await reopen(); return json(502, { error: 'A guest payment could not be stopped. The session remains active; retry cancellation or contact support.' }); }
+        }
         await db.rpc('release_experience_seats', { p_booking: b.id });
       }
       await db.rpc('finalize_experience_cancel', { p_booking: b.id, p_refunded_cents: refundCents });
+      if (b.status === 'pending_deposit' && !b.deposit_pi_id) await closeLateIntent(db, b.id);
       if (refundCents > 0) refunded++;
       try { await db.rpc('notify', { p_user: b.customer_id, p_kind: 'booking', p_title: 'Session cancelled', p_body: `The host cancelled “${title}”. ${refundCents > 0 ? 'You’ve been fully refunded.' : 'Your booking was cancelled.'}` }); } catch (_e) { /* non-fatal */ }
     }
 
-    await db.from('experience_sessions').update({ status: 'cancelled' }).eq('id', s.id);
     return json(200, { cancelledBookings: (bookings ?? []).length, refunded });
   } catch (_e) {
     return json(500, { error: 'Could not cancel the session. Please try again.' });
   }
 });
+
+// BEGIN close-unpaid-intent
+type UnpaidStep = 'void' | 'refund' | 'done' | 'wait';
+
+// What to do with the PaymentIntent of a booking our database still shows as unpaid.
+//   'void'   cancel the intent at Stripe, so it can never be charged
+//   'refund' the money was already taken: give it back
+//   'done'   nothing can be charged any more
+//   'wait'   refuse the cancellation for now
+function unpaidCancelStep(status: string): UnpaidStep {
+  switch (status) {
+    case 'requires_payment_method':
+    case 'requires_confirmation':
+    case 'requires_action':
+    case 'requires_capture': // only an authorisation: cancelling releases the hold
+      return 'void';
+    case 'succeeded':
+      return 'refund';
+    case 'canceled':
+      return 'done';
+    default: // 'processing', and any status Stripe adds later
+      return 'wait';
+  }
+}
+
+// Returns true when money had already been taken and was refunded. Throws while the money state
+// is unknown, so the caller leaves the booking as it is.
+async function closeUnpaidIntent(piId: string, bookingId: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const step = unpaidCancelStep((await stripe.paymentIntents.retrieve(piId)).status);
+    if (step === 'done') return false;
+    if (step === 'refund') {
+      try {
+        await stripe.refunds.create({ payment_intent: piId }, { idempotencyKey: `refund_${bookingId}` });
+      } catch (e) {
+        // an earlier attempt refunded it and failed afterwards
+        if ((e as { code?: string }).code !== 'charge_already_refunded') throw e;
+      }
+      return true;
+    }
+    if (step === 'wait') break;
+    try {
+      await stripe.paymentIntents.cancel(piId);
+      return false;
+    } catch (e) {
+      if (attempt === 1) throw e; // it may have been paid between the two calls: look once more
+    }
+  }
+  throw new Error('payment_state_unknown');
+}
+// A booking can be cancelled before its intent has been saved on it. Whoever saves it after the
+// cancellation sees that and voids it; this covers one saved in between. Best effort: a payment on
+// it is never credited, and the stuck-payment sweep alerts an admin.
+async function closeLateIntent(db: any, bookingId: string): Promise<void> {
+  const { data } = await db.from('bookings').select('deposit_pi_id').eq('id', bookingId).maybeSingle();
+  if (!data?.deposit_pi_id) return;
+  try {
+    await closeUnpaidIntent(data.deposit_pi_id, bookingId);
+  } catch (e) {
+    console.error('late intent left open', bookingId, (e as Error).message);
+  }
+}
+// END close-unpaid-intent

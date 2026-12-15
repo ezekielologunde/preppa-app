@@ -162,6 +162,15 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Unpaid here does not mean unpayable: the intent stays chargeable until Stripe is told.
+    if ((bk as any).status === 'pending_deposit' && (bk as any).deposit_pi_id) {
+      try {
+        refunded = await closeUnpaidIntent((bk as any).deposit_pi_id, bookingId);
+      } catch (_e) {
+        return json(502, { error: 'We could not confirm the payment was stopped, so the booking was not cancelled. Please try again shortly.' });
+      }
+    }
+
     // finalize_booking_cancel does the ledger reversal + status update under an advisory lock,
     // re-checking status before writing — closes a real race where two concurrent cancel calls
     // (double-tap, or a client retry racing a slow first request) could each independently insert
@@ -169,6 +178,8 @@ Deno.serve(async (req) => {
     // Stripe's idempotency key ensures only one real refund happens.
     const { error: finErr } = await db.rpc('finalize_booking_cancel', { p_booking_id: bookingId, p_refunded: refunded });
     if (finErr) return json(500, { error: 'Could not finalize the cancellation.' });
+
+    if ((bk as any).status === 'pending_deposit' && !(bk as any).deposit_pi_id) await closeLateIntent(db, bookingId);
 
     await db.from('quotes').update({ status: 'declined' }).eq('id', (bk as any).quote_id ?? '00000000-0000-0000-0000-000000000000');
     const other = uid === ownerId ? (bk as any).customer_id : ownerId;
@@ -179,3 +190,66 @@ Deno.serve(async (req) => {
     return json(500, { error: 'Could not cancel the booking.' });
   }
 });
+
+// BEGIN close-unpaid-intent
+type UnpaidStep = 'void' | 'refund' | 'done' | 'wait';
+
+// What to do with the PaymentIntent of a booking our database still shows as unpaid.
+//   'void'   cancel the intent at Stripe, so it can never be charged
+//   'refund' the money was already taken: give it back
+//   'done'   nothing can be charged any more
+//   'wait'   refuse the cancellation for now
+function unpaidCancelStep(status: string): UnpaidStep {
+  switch (status) {
+    case 'requires_payment_method':
+    case 'requires_confirmation':
+    case 'requires_action':
+    case 'requires_capture': // only an authorisation: cancelling releases the hold
+      return 'void';
+    case 'succeeded':
+      return 'refund';
+    case 'canceled':
+      return 'done';
+    default: // 'processing', and any status Stripe adds later
+      return 'wait';
+  }
+}
+
+// Returns true when money had already been taken and was refunded. Throws while the money state
+// is unknown, so the caller leaves the booking as it is.
+async function closeUnpaidIntent(piId: string, bookingId: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const step = unpaidCancelStep((await stripe.paymentIntents.retrieve(piId)).status);
+    if (step === 'done') return false;
+    if (step === 'refund') {
+      try {
+        await stripe.refunds.create({ payment_intent: piId }, { idempotencyKey: `refund_${bookingId}` });
+      } catch (e) {
+        // an earlier attempt refunded it and failed afterwards
+        if ((e as { code?: string }).code !== 'charge_already_refunded') throw e;
+      }
+      return true;
+    }
+    if (step === 'wait') break;
+    try {
+      await stripe.paymentIntents.cancel(piId);
+      return false;
+    } catch (e) {
+      if (attempt === 1) throw e; // it may have been paid between the two calls: look once more
+    }
+  }
+  throw new Error('payment_state_unknown');
+}
+// A booking can be cancelled before its intent has been saved on it. Whoever saves it after the
+// cancellation sees that and voids it; this covers one saved in between. Best effort: a payment on
+// it is never credited, and the stuck-payment sweep alerts an admin.
+async function closeLateIntent(db: any, bookingId: string): Promise<void> {
+  const { data } = await db.from('bookings').select('deposit_pi_id').eq('id', bookingId).maybeSingle();
+  if (!data?.deposit_pi_id) return;
+  try {
+    await closeUnpaidIntent(data.deposit_pi_id, bookingId);
+  } catch (e) {
+    console.error('late intent left open', bookingId, (e as Error).message);
+  }
+}
+// END close-unpaid-intent

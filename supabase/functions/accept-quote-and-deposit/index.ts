@@ -195,7 +195,14 @@ Deno.serve(async (req) => {
       automatic_payment_methods: { enabled: true },
       metadata: { booking_id: bk.booking_id, customer_id: uid, kitchen_id: bk.out_kitchen_id },
     }, { idempotencyKey: idem });
-    await db.from('bookings').update({ deposit_pi_id: pi.id }).eq('id', bk.booking_id);
+    const { data: stored, error: storeError } = await db.from('bookings').update({ deposit_pi_id: pi.id })
+      .eq('id', bk.booking_id).eq('status', 'pending_deposit').select('id');
+    if (storeError) throw storeError;
+    if (!stored?.length) {
+      // cancelled while the intent was being created: it must never be charged
+      try { await stripe.paymentIntents.cancel(pi.id); } catch (_e) { /* already final */ }
+      return json(409, { error: 'This booking is no longer payable.' });
+    }
 
     return json(200, { bookingId: bk.booking_id, clientSecret: pi.client_secret, depositCents: bk.deposit_cents, totalCents: bk.amount_cents, alreadyPaid: pi.status === 'succeeded', reused: !!bk.reused });
   } catch (_e) {
