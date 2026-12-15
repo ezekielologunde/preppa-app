@@ -163,6 +163,20 @@ var QueryUtils = class _QueryUtils {
       throw new Error("buildRawJsonUpsertQuery requires _last_synced_at column");
     }
     const extraSetClauses = (extraColumns ?? []).map((col) => `${_QueryUtils.quoteIdent(col)} = EXCLUDED.${_QueryUtils.quoteIdent(col)}`).join(",\n      ");
+    // BEGIN preppa-final-status (keep on every upgrade of this bundle; tests/paymentRaces.test.ts)
+    // Stripe stamps events to the second, so "succeeded" can share its stamp with "created". A final
+    // status therefore wins over a non-final one whatever the stamp, and is never replaced by another.
+    const t = _QueryUtils.quoteIdent(table);
+    const newer = `(${t}."_last_synced_at" IS NULL OR ${t}."_last_synced_at" < $${tsParamIdx})`;
+    const finals = { payment_intents: "'succeeded','canceled'", invoices: "'paid','void'" }[table];
+    let where = newer;
+    if (finals) {
+      const stored = `COALESCE(${t}."_raw_data"->>'status' IN (${finals}), false)`;
+      const incoming = `COALESCE(EXCLUDED."_raw_data"->>'status' IN (${finals}), false)`;
+      const same = `EXCLUDED."_raw_data"->>'status' = ${t}."_raw_data"->>'status'`;
+      where = `(${incoming} AND NOT ${stored}) OR (${newer} AND (NOT ${stored} OR ${same}))`;
+    }
+    // END preppa-final-status
     const sql4 = `
     INSERT INTO ${_QueryUtils.quoteIdent(schema)}.${_QueryUtils.quoteIdent(table)} (${columnsSql})
     VALUES (${valuesSql})
@@ -171,8 +185,7 @@ var QueryUtils = class _QueryUtils {
       "_raw_data" = EXCLUDED."_raw_data",
       "_last_synced_at" = $${tsParamIdx},
       "_account_id" = EXCLUDED."_account_id"${extraSetClauses ? ",\n      " + extraSetClauses : ""}
-    WHERE ${_QueryUtils.quoteIdent(table)}."_last_synced_at" IS NULL
-       OR ${_QueryUtils.quoteIdent(table)}."_last_synced_at" < $${tsParamIdx}
+    WHERE ${where}
     RETURNING *
   `;
     return { sql: sql4, params };

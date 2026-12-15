@@ -134,8 +134,10 @@ Deno.serve(async (req) => {
     const { data: userData, error: userErr } = await userClient.auth.getUser();
     if (userErr || !userData.user) return json(401, { error: 'unauthorized' });
 
-    const { error: rlErr } = await userClient.rpc('check_rate_limit', {
-      p_action: 'book_experience', p_max_count: 15, p_window: '10 minutes',
+    // signed-in users may not run check_rate_limit (20260715221056), so the server runs it for them
+    const admin = createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
+    const { error: rlErr } = await admin.rpc('check_rate_limit', {
+      p_action: 'book_experience', p_max_count: 15, p_window: '10 minutes', p_subject: userData.user.id,
     });
     if (rlErr) return json(429, { error: 'Too many attempts. Please wait a few minutes and try again.' });
 
@@ -160,7 +162,6 @@ Deno.serve(async (req) => {
     if (!bookingId || !amountCents) return json(500, { error: 'Could not start your booking.' });
 
     if (res?.alreadyPaid === true) return json(200, { bookingId, clientSecret: null, amountCents, alreadyPaid: true, reused: true });
-    const admin = createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
     const { data: existing, error: existingError } = await admin.from('bookings').select('deposit_pi_id').eq('id', bookingId).maybeSingle();
     if (existingError) throw existingError;
     if (existing?.deposit_pi_id) {
@@ -182,8 +183,14 @@ Deno.serve(async (req) => {
       { idempotencyKey: 'expbk_' + bookingId },
     );
 
-    const { error: saveError } = await admin.from('bookings').update({ deposit_pi_id: pi.id }).eq('id', bookingId);
+    const { data: stored, error: saveError } = await admin.from('bookings').update({ deposit_pi_id: pi.id })
+      .eq('id', bookingId).eq('status', 'pending_deposit').select('id');
     if (saveError) throw saveError;
+    if (!stored?.length) {
+      // cancelled while the intent was being created: it must never be charged
+      try { await stripe.paymentIntents.cancel(pi.id); } catch (_e) { /* already final */ }
+      return json(409, { error: 'This booking is no longer payable.' });
+    }
 
     return json(200, { bookingId, clientSecret: pi.client_secret, amountCents, alreadyPaid: pi.status === 'succeeded', reused: !!res?.deduped });
   } catch (_e) {
