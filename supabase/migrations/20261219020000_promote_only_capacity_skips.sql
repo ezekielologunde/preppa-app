@@ -2,7 +2,7 @@
 -- reopened (and charged) by a system caller. promote_waitlisted_cycles treated EVERY cycle with status 'skipped'
 -- as waitlisted. The customer's own just-skipped cycle was the first candidate: reopening it inserted items under
 -- the customer's sign-in, the selection-window trigger refused, and the whole skip rolled back. Now:
---   1. only cycles whose latest skip-related event is capacity_full are reopened;
+--   1. only cycles whose latest skip-related event is capacity_full or cook_agreement_missing are reopened;
 --   2. the function runs with the system-write switch on (restored to the caller's value afterwards), so
 --      reopening another customer's cycle works when a customer or cook triggered the release.
 -- Only this function body changes. Grants are unchanged (create or replace keeps them); the revoke is repeated.
@@ -32,13 +32,14 @@ begin
     select * from subscription_cycles
     where kitchen_id = p_kitchen and delivery_date = p_date and status = 'skipped' and not is_box
       and selection_deadline > now()
-      -- Only cycles skipped because the kitchen was full. A customer's own skip, a cook agreement skip or an
+      -- Only cycles skipped because the kitchen was full, or because its cook had not accepted the Cook Agreement
+      -- (they reopen once the cook accepts, as before). A customer's own skip or an
       -- unverified-kitchen skip also has status 'skipped' but must never be reopened (and then charged).
       -- The latest of these events decides; id is the identity column, so ties cannot happen.
       and (select e.event from subscription_events e
             where e.cycle_id = subscription_cycles.id
               and e.event in ('capacity_full','capacity_opened','cycle_skipped','kitchen_unverified','cook_agreement_missing')
-            order by e.id desc limit 1) = 'capacity_full'
+            order by e.id desc limit 1) in ('capacity_full','cook_agreement_missing')
     order by created_at asc
   loop
     select * into s from subscriptions where id = cy.subscription_id;
