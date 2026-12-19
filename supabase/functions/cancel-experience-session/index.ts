@@ -163,12 +163,23 @@ Deno.serve(async (req) => {
         if (refundCents > 0 && b.deposit_pi_id) {
           try {
             await stripe.refunds.create({ payment_intent: b.deposit_pi_id }, { idempotencyKey: `refund_${b.id}` });
-          } catch (_e) {
-            // Stop before ledger reversal, cancellation, or a false customer notification. A
-            // retry replays successful earlier refunds under the same keys and resumes safely.
-            await reopen();
-            return json(502, { error: 'A guest refund could not be confirmed. The session remains active; retry cancellation or contact support.' });
+          // BEGIN concurrent-refund
+          } catch (e) {
+            const err = e as { code?: string; type?: string };
+            // Another cancellation of this session is refunding this guest right now: it owns the
+            // session, so leave it cancelled (reopening would let guests book a cancelled session).
+            if (err.code === 'idempotency_key_in_use' || err.type === 'StripeIdempotencyError') {
+              return json(409, { error: 'This session is already being cancelled.' });
+            }
+            // Refunded by an earlier attempt that failed afterwards: carry on with the cancellation.
+            if (err.code !== 'charge_already_refunded') {
+              // Stop before ledger reversal, cancellation, or a false customer notification. A
+              // retry replays successful earlier refunds under the same keys and resumes safely.
+              await reopen();
+              return json(502, { error: 'A guest refund could not be confirmed. The session remains active; retry cancellation or contact support.' });
+            }
           }
+          // END concurrent-refund
         }
       } else {
         // Close the intent first; see close-unpaid-intent below.
