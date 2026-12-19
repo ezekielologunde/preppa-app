@@ -53,6 +53,7 @@ jobs:
       - run: psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f supabase/tests/security_high_fixes.sql
       - run: psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f supabase/tests/payment_races.sql
       - run: psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f supabase/tests/cook_cancel_rpcs.sql
+      - run: psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f supabase/tests/skip_cycle_promote.sql
       - run: node tests/upsert_races_sql.mjs stripe-webhook | psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1
       - run: node tests/upsert_races_sql.mjs stripe-worker | psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1
       # Executes public.sweep_stuck_payments() on throwaway fixtures (rolled back), PASS/FAIL per case.
