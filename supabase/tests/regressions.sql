@@ -1280,6 +1280,8 @@ begin
   values (v_sub2, v_k, current_date + 4, current_date + 10, current_date + 4, current_date + 2, now() + interval '2 days',
           'skipped', true, 'skipped', 0)
   returning id into v_waitlisted;
+  -- a real waitlisted cycle always carries this event; promote_waitlisted_cycles reopens only capacity and Cook Agreement skips
+  insert into public.subscription_events (subscription_id, cycle_id, event, to_status, actor) values (v_sub2, v_waitlisted, 'capacity_full', 'skipped', 'system');
 
   -- ===== phase 3: a newer version is published; the cook is no longer current
   insert into public.cook_agreement_versions (version, text_sha256, effective_at)
