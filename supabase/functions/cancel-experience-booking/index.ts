@@ -158,7 +158,19 @@ Deno.serve(async (req) => {
       if (refundedCents > 0 && b.deposit_pi_id) {
         // Idempotency key (audit High finding): dedupes a double-submit/retry on Stripe's side.
         try { await stripe.refunds.create({ payment_intent: b.deposit_pi_id }, { idempotencyKey: `refund_${b.id}` }); }
-        catch (_e) { return json(502, { error: 'Refund could not be processed. Please contact support.' }); }
+        // BEGIN concurrent-refund
+        catch (e) {
+          const err = e as { code?: string; type?: string };
+          // A second tap while the first is still refunding: the refund is happening, not failing.
+          if (err.code === 'idempotency_key_in_use' || err.type === 'StripeIdempotencyError') {
+            return json(409, { error: 'This booking is already being cancelled.' });
+          }
+          // Already refunded by an earlier attempt that failed afterwards: finish the cancellation.
+          if (err.code !== 'charge_already_refunded') {
+            return json(502, { error: 'Refund could not be processed. Please contact support.' });
+          }
+        }
+        // END concurrent-refund
       }
     }
     // Unpaid here does not mean unpayable: close the intent at Stripe before freeing the seat. Money
