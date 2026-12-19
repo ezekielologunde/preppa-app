@@ -163,6 +163,16 @@ Deno.serve(async (req) => {
           .select('stripe_payment_intent_id').eq('order_id', orderId).eq('status', 'succeeded')
           .order('created_at', { ascending: false }).limit(1).maybeSingle();
         piId = pi?.stripe_payment_intent_id ?? null;
+        // BEGIN cycle-order-payment
+        // A meal-plan cycle order is paid by the cycle's own PaymentIntent, which is stored on the cycle and never in
+        // payment_intents. Without this the cook's decline answered 409 and the customer could not be refunded.
+        if (!piId) {
+          const { data: cyc } = await db.from('subscription_cycles')
+            .select('stripe_payment_intent_id').eq('order_id', orderId).eq('payment_status', 'paid')
+            .limit(1).maybeSingle();
+          piId = cyc?.stripe_payment_intent_id ?? null;
+        }
+        // END cycle-order-payment
       }
       if (!piId) return json(409, { error: 'The payment record could not be found. Contact support before cancelling this order.' });
       if (refundAmount !== undefined && refundAmount <= 0) {
